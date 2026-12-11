@@ -177,6 +177,9 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
+  submitForReview: (id: string) =>
+    request<{ lead: Lead }>(`/api/leads/${id}/submit-review`, { method: 'POST' }),
+
   archiveLead: (id: string, isArchived: boolean) =>
     request<{ lead: Lead }>(`/api/leads/${id}/archive`, {
       method: 'PATCH',

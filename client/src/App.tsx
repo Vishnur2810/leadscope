@@ -13,8 +13,8 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-stone-500">
-        Loading LeadScope session...
+      <div className="flex min-h-screen items-center justify-center text-[14px] text-fg-muted">
+        Loading…
       </div>
     );
   }
@@ -47,13 +47,14 @@ export default function App() {
           <Route path="leads/:id" element={<LeadDetailPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route
-            path="admin"
+            path="settings"
             element={
               <AdminRoute>
                 <AdminPage />
               </AdminRoute>
             }
           />
+          <Route path="admin" element={<Navigate to="/settings" replace />} />
         </Route>
         <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Routes>

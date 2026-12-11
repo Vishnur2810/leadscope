@@ -1,25 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import {
-  Archive,
-  ArchiveRestore,
-  ArrowLeft,
-  Building2,
-  CheckCircle2,
-  Edit3,
-  ExternalLink,
-  FileText,
-  Globe,
-  Mail,
-  MessageSquarePlus,
-  Phone,
-  Share2,
-  ShieldAlert,
-} from 'lucide-react';
-import { Link, useParams } from 'react-router-dom';
+import { AlertTriangle, Archive, ArchiveRestore, ArrowRight, ChevronRight, ExternalLink, Pencil } from 'lucide-react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
   ArchivedBadge,
   LeadStatusBadge,
   SampleDataBadge,
+  SourceCite,
+  STATUS_COLORS,
   VerificationBadge,
 } from '../components/Badges';
 import { LeadFormModal } from '../components/LeadFormModal';
@@ -27,15 +14,46 @@ import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import {
   LEAD_STATUS_OPTIONS,
+  SOURCE_TYPE_OPTIONS,
+  VERIFICATION_STATUS_OPTIONS,
   Lead,
+  LeadActivityLog,
   LeadStatus,
   ServiceCategory,
   VerificationStatus,
 } from '../types';
 
+const STAGE_LABEL = Object.fromEntries(LEAD_STATUS_OPTIONS.map((o) => [o.value, o.label])) as Record<string, string>;
+
+/** Plain-language history entries instead of raw action codes. */
+function historyLabel(log: LeadActivityLog): string {
+  const d = (log.details ?? {}) as Record<string, unknown>;
+  switch (log.action) {
+    case 'CREATED':
+      return 'Added the lead';
+    case 'IMPORTED':
+      return 'Imported from CSV';
+    case 'STATUS_CHANGED':
+      return `Moved to ${STAGE_LABEL[String(d.to)] ?? 'a new stage'}`;
+    case 'VERIFIED':
+      return 'Verified the source';
+    case 'FLAGGED_CORRECTION':
+      return 'Flagged for correction';
+    case 'NOTE_ADDED':
+      return 'Added a research note';
+    case 'ARCHIVED':
+      return 'Archived';
+    case 'RESTORED':
+      return 'Restored';
+    default:
+      return typeof d.summary === 'string' ? d.summary : 'Edited details';
+  }
+}
+
 export function LeadDetailPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
+  const navigate = useNavigate();
 
   const [lead, setLead] = useState<Lead | null>(null);
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
@@ -48,15 +66,22 @@ export function LeadDetailPage() {
   const [verificationNeeded, setVerificationNeeded] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
+  // Review workflow state
+  const [flagOpen, setFlagOpen] = useState(false);
+  const [flagReason, setFlagReason] = useState('');
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewMessage, setReviewMessage] = useState<string | null>(null);
+  const [nextLeadId, setNextLeadId] = useState<string | null>(null);
+
   const canReview = user?.role === 'REVIEWER' || user?.role === 'ADMIN';
   const canEdit =
     Boolean(lead) &&
-    (canReview ||
-      (user?.role === 'RESEARCHER' &&
-        lead!.createdById === user.id &&
-        lead!.verificationStatus !== 'VERIFIED'));
-  const canArchive =
-    Boolean(lead) && (canReview || (user?.role === 'RESEARCHER' && lead!.createdById === user.id));
+    (canReview || (user?.role === 'RESEARCHER' && lead!.createdById === user.id && lead!.verificationStatus !== 'VERIFIED'));
+  const canSubmit =
+    Boolean(lead) &&
+    (lead!.verificationStatus === 'UNVERIFIED' || lead!.verificationStatus === 'NEEDS_CORRECTION') &&
+    (user?.role !== 'RESEARCHER' || lead!.createdById === user?.id);
+  const canArchive = Boolean(lead) && (canReview || (user?.role === 'RESEARCHER' && lead!.createdById === user.id));
 
   const fetchDetail = useCallback(async () => {
     if (!id) return;
@@ -67,39 +92,87 @@ export function LeadDetailPage() {
       setLead(leadRes.lead);
       setCategories(catRes.categories);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load lead details.');
+      setError(err instanceof Error ? err.message : 'Could not load this lead.');
     } finally {
       setLoading(false);
     }
   }, [id]);
 
   useEffect(() => {
+    setReviewMessage(null);
+    setNextLeadId(null);
+    setFlagOpen(false);
     fetchDetail();
   }, [fetchDetail]);
 
   const handleStatusChange = async (nextStatus: LeadStatus) => {
     if (!lead) return;
+    if (
+      nextStatus === 'NOT_RELEVANT' &&
+      !window.confirm(`Mark ${lead.businessName} as not relevant? It leaves the active pipeline. You can change the stage back later.`)
+    ) {
+      return;
+    }
     setError(null);
     setActionMessage(null);
     try {
       await api.updateLead(lead.id, { status: nextStatus });
-      setActionMessage(`Pipeline status updated to ${nextStatus}.`);
+      setActionMessage(`Stage changed to ${STAGE_LABEL[nextStatus] ?? nextStatus}.`);
       await fetchDetail();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update status.');
+      setError(err instanceof Error ? err.message : 'Could not change the stage. Try again.');
     }
   };
 
-  const handleVerify = async (verificationStatus: Exclude<VerificationStatus, 'UNVERIFIED'>) => {
+  /** The next lead still waiting for review, so a reviewer can keep going. */
+  const findNextInQueue = async (currentId: string) => {
+    try {
+      const res = await api.getLeads({ pendingReview: true, limit: 10 });
+      setNextLeadId(res.items.find((l) => l.id !== currentId)?.id ?? null);
+    } catch {
+      setNextLeadId(null);
+    }
+  };
+
+  const handleVerify = async (verificationStatus: Exclude<VerificationStatus, 'UNVERIFIED'>, comment?: string) => {
     if (!lead) return;
     setError(null);
     setActionMessage(null);
+    setReviewMessage(null);
+    setReviewBusy(true);
     try {
-      await api.verifyLead(lead.id, { verificationStatus });
-      setActionMessage(`Verification stamp updated to ${verificationStatus}.`);
+      await api.verifyLead(lead.id, { verificationStatus, ...(comment ? { comment } : {}) });
+      const label = VERIFICATION_STATUS_OPTIONS.find((o) => o.value === verificationStatus)?.label ?? verificationStatus;
+      setReviewMessage(
+        verificationStatus === 'NEEDS_CORRECTION'
+          ? 'Flagged. The researcher will see your reason at the top of this lead.'
+          : verificationStatus === 'VERIFIED'
+          ? 'Verified.'
+          : `Marked as ${label.toLowerCase()}.`
+      );
+      setFlagOpen(false);
+      setFlagReason('');
+      await Promise.all([fetchDetail(), findNextInQueue(lead.id)]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not update verification. Try again.');
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const handleSubmitForReview = async () => {
+    if (!lead) return;
+    setError(null);
+    setReviewMessage(null);
+    setReviewBusy(true);
+    try {
+      await api.submitForReview(lead.id);
+      setReviewMessage('Submitted. A reviewer will check the source next.');
       await fetchDetail();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verification update failed.');
+      setError(err instanceof Error ? err.message : 'Could not submit for review. Try again.');
+    } finally {
+      setReviewBusy(false);
     }
   };
 
@@ -109,10 +182,10 @@ export function LeadDetailPage() {
     setActionMessage(null);
     try {
       await api.archiveLead(lead.id, !lead.isArchived);
-      setActionMessage(lead.isArchived ? 'Lead restored to active pipeline.' : 'Lead archived to vault.');
+      setActionMessage(lead.isArchived ? 'Lead restored.' : 'Lead archived. It still counts for duplicate checks.');
       await fetchDetail();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Archive action failed.');
+      setError(err instanceof Error ? err.message : 'Could not archive the lead. Try again.');
     }
   };
 
@@ -125,535 +198,379 @@ export function LeadDetailPage() {
       await api.addNote(lead.id, { suitabilityReason, verificationNeeded });
       setSuitabilityReason('');
       setVerificationNeeded('');
-      setActionMessage('Structured research note added.');
+      setActionMessage('Note added.');
       await fetchDetail();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to add research note.');
+      setError(err instanceof Error ? err.message : 'Could not add the note. Try again.');
     } finally {
       setSavingNote(false);
     }
   };
 
-  if (loading) {
+  if (loading && !lead) {
     return (
-      <div className="py-12 text-center font-mono text-xs uppercase tracking-widest text-[#5C4E3E]">
-        OPENING TVA CASE DOSSIER...
+      <div className="space-y-4" aria-busy="true">
+        <div className="h-5 w-40 animate-pulse rounded bg-line" />
+        <div className="h-10 w-80 animate-pulse rounded bg-line" />
+        <div className="h-72 animate-pulse rounded-xl bg-line/60" />
       </div>
     );
   }
 
   if (!lead) {
     return (
-      <div className="rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 p-6 font-mono text-xs text-[#823628]">
-        {error || 'Lead not found.'}
+      <div className="rounded-xl border border-bad/30 bg-bad-soft p-5 text-bad">
+        {error || 'This lead could not be found.'}{' '}
+        <Link to="/leads" className="font-medium underline">Back to leads</Link>
       </div>
     );
   }
 
-  const stageIndex = Math.max(
-    LEAD_STATUS_OPTIONS.findIndex((s) => s.value === lead.status),
-    0
-  );
+  const stageIndex = Math.max(LEAD_STATUS_OPTIONS.findIndex((s) => s.value === lead.status), 0);
+  const fmtDate = (d: string) => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const sourceTypeLabel = SOURCE_TYPE_OPTIONS.find((o) => o.value === lead.sourceType)?.label ?? lead.sourceType;
+  const flag = lead.activityLogs?.find((l) => l.action === 'FLAGGED_CORRECTION');
+  const flagText = flag?.details && typeof flag.details.comment === 'string' ? flag.details.comment : null;
+
+  const channels = [
+    { label: 'Public email', value: lead.publicContactEmail, href: lead.publicContactEmail ? `mailto:${lead.publicContactEmail}` : null },
+    { label: 'Business phone', value: lead.publicPhone, href: lead.publicPhone ? `tel:${lead.publicPhone}` : null },
+    { label: 'Contact page', value: lead.contactPageUrl, href: lead.contactPageUrl, external: true },
+    { label: 'Company social', value: lead.publicSocialUrl, href: lead.publicSocialUrl, external: true },
+  ];
 
   return (
-    <div className="space-y-5">
-      {/* Top Breadcrumb + Quick Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          to="/leads"
-          className="inline-flex items-center gap-1.5 font-mono text-xs font-semibold uppercase text-[#5C4E3E] hover:text-[#8C541A]"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Back to Lead Directory
-        </Link>
+    <div>
+      {/* Breadcrumb */}
+      <nav className="mb-3 flex items-center gap-1 text-[13px] text-fg-muted" aria-label="Breadcrumb">
+        <Link to="/leads" className="hover:text-fg">Leads</Link>
+        <ChevronRight className="h-4 w-4" />
+        <span className="truncate text-fg">{lead.businessName}</span>
+      </nav>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {canEdit && (
-            <button
-              type="button"
-              onClick={() => setEditOpen(true)}
-              className="bureau-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 font-mono text-xs font-semibold uppercase"
-            >
-              <Edit3 className="h-3.5 w-3.5 text-[#8C541A]" />
-              [ Edit Dossier ]
+      {/* Header */}
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-[24px] font-semibold leading-tight">{lead.businessName}</h1>
+            {lead.isSampleData && <SampleDataBadge />}
+            {lead.isArchived && <ArchivedBadge />}
+          </div>
+          <p className="mt-1 text-fg-muted">
+            {lead.industry} · {lead.location}
+            {lead.websiteUrl && (
+              <>
+                {' · '}
+                <a href={lead.websiteUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand hover:underline">
+                  {lead.normalizedDomain || lead.websiteUrl}
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </>
+            )}
+          </p>
+          <SourceCite name={lead.sourceName} url={lead.sourceUrl} date={lead.researchDate} className="mt-2" />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {canArchive && (
+            <button type="button" onClick={handleArchiveToggle} className="btn-secondary">
+              {lead.isArchived ? <ArchiveRestore className="h-4 w-4" /> : <Archive className="h-4 w-4" />}
+              {lead.isArchived ? 'Restore' : 'Archive'}
             </button>
           )}
-          {canArchive && (
-            <button
-              type="button"
-              onClick={handleArchiveToggle}
-              className="bureau-btn-secondary inline-flex items-center gap-1.5 px-3.5 py-2 font-mono text-xs font-semibold uppercase"
-            >
-              {lead.isArchived ? (
-                <>
-                  <ArchiveRestore className="h-3.5 w-3.5 text-[#5B6D49]" />
-                  [ Restore ]
-                </>
-              ) : (
-                <>
-                  <Archive className="h-3.5 w-3.5 text-[#8C541A]" />
-                  [ Archive ]
-                </>
-              )}
+          {canEdit && (
+            <button type="button" onClick={() => setEditOpen(true)} className="btn-primary">
+              <Pencil className="h-4 w-4" />
+              Edit lead
             </button>
           )}
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 px-4 py-3 font-mono text-xs text-[#823628]">
-          {error}
-        </div>
-      )}
-      {actionMessage && (
-        <div className="rounded-lg border border-[#5B6D49] bg-[#5B6D49]/12 px-4 py-3 font-mono text-xs text-[#3F4D32]">
-          {actionMessage}
-        </div>
-      )}
+      {error && <div role="alert" className="mb-4 rounded-lg border border-bad/30 bg-bad-soft px-4 py-3 text-[13px] text-bad">{error}</div>}
+      {actionMessage && <div role="status" className="mb-4 rounded-lg border border-ok/30 bg-ok-soft px-4 py-3 text-[13px] text-ok">{actionMessage}</div>}
 
-      {/* Loki TVA Manila File Folder Layout */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Main Manila Case Dossier Folder */}
-        <div className="animate-tva-fade-up flex flex-col lg:col-span-8">
-          <div className="flex flex-wrap items-end justify-between gap-2">
-            <div className="inline-flex items-center gap-2 rounded-t-xl border border-b-0 border-[#C7B79A] bg-[#E3D5BC] px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[#1B1714]">
-              <FileText className="h-3.5 w-3.5 text-[#8C541A]" />
-              CASE DOSSIER: {lead.businessName}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 pb-1">
-              <span className="font-mono text-[10px] uppercase tracking-wider text-[#7A6A55]">
-                REF: TVA-{lead.id.slice(0, 8).toUpperCase()}
-              </span>
-              {lead.isSampleData && <SampleDataBadge />}
-              {lead.isArchived && <ArchivedBadge />}
-            </div>
+      {lead.verificationStatus === 'NEEDS_CORRECTION' && (
+        <section role="alert" className="mb-6 flex flex-wrap items-start gap-3 rounded-xl border border-bad/30 bg-bad-soft px-5 py-4">
+          <AlertTriangle className="mt-1 h-4 w-4 shrink-0 text-bad" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="font-semibold text-fg">Needs correction{flag ? `: flagged by ${flag.actor.name}` : ''}</p>
+            <p className="mt-1 text-fg">{flagText ?? 'No reason was recorded.'}</p>
+            <p className="mt-1 text-[13px] text-fg-muted">Fix the details, then submit the lead for review again.</p>
           </div>
+          {canSubmit && (
+            <button type="button" onClick={handleSubmitForReview} disabled={reviewBusy} className="btn-primary">
+              Submit for review
+            </button>
+          )}
+        </section>
+      )}
 
-          <div className="bureau-panel space-y-5 rounded-tl-none p-6">
-            {/* Folder Reference Strip */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D4C5AA] pb-3 font-mono text-[11px]">
-              <span className="text-[#5C4E3E]">
-                SOURCE: <strong className="text-[#1B1714]">{lead.sourceName}</strong>
-              </span>
-              <div className="flex items-center gap-2">
-                <LeadStatusBadge status={lead.status} />
-                <VerificationBadge status={lead.verificationStatus} />
-              </div>
-            </div>
+      {/* Stage stepper */}
+      <section className="panel mb-6 px-5 py-4">
+        <div className="mb-3 flex items-center justify-between text-[13px]">
+          <span className="font-medium">Stage {stageIndex + 1} of {LEAD_STATUS_OPTIONS.length}</span>
+          <LeadStatusBadge status={lead.status} />
+        </div>
+        <ol className="grid grid-cols-7 gap-2">
+          {LEAD_STATUS_OPTIONS.map((opt, idx) => (
+            <li key={opt.value} title={opt.label}>
+              <div className="h-2 rounded-sm" style={{ background: idx <= stageIndex ? STATUS_COLORS[lead.status].hex : '#E2E5EA' }} />
+              <p className={`mt-2 hidden truncate text-[12px] md:block ${idx === stageIndex ? 'font-medium text-fg' : 'text-fg-faint'}`}>{opt.label}</p>
+            </li>
+          ))}
+        </ol>
+      </section>
 
-            {/* 7-Stage Pipeline Progress Strip */}
-            <div className="rounded-lg border border-[#D4C5AA] bg-[#EFE6D5]/60 px-3.5 py-2.5">
-              <div className="flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-[#5C4E3E]">
-                <span>SACRED TIMELINE PROGRESSION</span>
-                <span>
-                  STAGE {stageIndex + 1} / {LEAD_STATUS_OPTIONS.length}
-                </span>
-              </div>
-              <div className="mt-1.5 grid grid-cols-7 gap-1.5">
-                {LEAD_STATUS_OPTIONS.map((opt, idx) => (
-                  <div
-                    key={opt.value}
-                    title={opt.label}
-                    className={`h-1.5 rounded-full transition-all ${
-                      idx <= stageIndex ? 'bg-[#B8732A]' : 'bg-[#D4C5AA]'
-                    }`}
-                  />
-                ))}
-              </div>
-            </div>
-
-            {/* Entity & Source URL Card */}
-            <div className="rounded-xl border border-[#D4C5AA] bg-[#EFE6D5]/75 p-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5C4E3E]">
-                    ENTITY &amp; SECTOR
-                  </p>
-                  <h1 className="mt-0.5 font-display text-2xl font-bold text-[#1B1714]">
-                    {lead.businessName}
-                  </h1>
-                  <p className="mt-0.5 font-mono text-xs text-[#4A4338]">
-                    {lead.industry} // {lead.location}
-                  </p>
-                </div>
-
-                {lead.websiteUrl && (
-                  <a
-                    href={lead.websiteUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#C7B79A] bg-[#FBF5E9] px-3 py-1.5 font-mono text-[11px] font-semibold text-[#8C541A] hover:border-[#8C541A]"
-                  >
-                    <Globe className="h-3.5 w-3.5" />
-                    WEBSITE
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-
-              <p className="mt-3 text-sm leading-relaxed text-[#1B1714]">
-                {lead.description || 'No business description recorded yet.'}
-              </p>
-
-              <div className="mt-3 flex flex-wrap gap-2 border-t border-[#D4C5AA] pt-3">
-                {lead.serviceNeeds.map((sn) => (
-                  <span
-                    key={sn.id}
-                    className="rounded border border-[#C7B79A] bg-[#FBF5E9] px-2.5 py-1 font-mono text-[10px] font-semibold uppercase text-[#1B1714]"
-                  >
-                    {sn.serviceCategory.name}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {/* Public Business Channels 2x2 Grid */}
-            <div>
-              <p className="mb-2 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#5C4E3E]">
-                PUBLIC BUSINESS CHANNELS &amp; REGISTRY VERIFICATION (NON-PII)
-              </p>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="flex items-start gap-2.5 rounded-lg border border-[#D4C5AA] bg-[#FBF5E9] p-3">
-                  <Mail className="mt-0.5 h-4 w-4 shrink-0 text-[#8C541A]" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-mono text-[10px] uppercase text-[#5C4E3E]">
-                        Public Contact Email
-                      </p>
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          lead.publicContactEmail ? 'bg-[#5B6D49]' : 'bg-[#C7B79A]'
-                        }`}
-                      />
-                    </div>
-                    <p className="truncate font-mono text-xs font-semibold text-[#1B1714]">
-                      {lead.publicContactEmail || 'Not listed'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5 rounded-lg border border-[#D4C5AA] bg-[#FBF5E9] p-3">
-                  <Phone className="mt-0.5 h-4 w-4 shrink-0 text-[#5B6D49]" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-mono text-[10px] uppercase text-[#5C4E3E]">
-                        Public Business Phone
-                      </p>
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          lead.publicPhone ? 'bg-[#5B6D49]' : 'bg-[#C7B79A]'
-                        }`}
-                      />
-                    </div>
-                    <p className="truncate font-mono text-xs font-semibold text-[#1B1714]">
-                      {lead.publicPhone || 'Not listed'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5 rounded-lg border border-[#D4C5AA] bg-[#FBF5E9] p-3">
-                  <Building2 className="mt-0.5 h-4 w-4 shrink-0 text-[#B8732A]" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-mono text-[10px] uppercase text-[#5C4E3E]">
-                        Official Contact Page
-                      </p>
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          lead.contactPageUrl ? 'bg-[#5B6D49]' : 'bg-[#C7B79A]'
-                        }`}
-                      />
-                    </div>
-                    {lead.contactPageUrl ? (
-                      <a
-                        href={lead.contactPageUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block truncate font-mono text-xs font-semibold text-[#8C541A] hover:underline"
-                      >
-                        {lead.contactPageUrl}
-                      </a>
-                    ) : (
-                      <p className="font-mono text-xs text-[#7A7162]">Not listed</p>
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-start gap-2.5 rounded-lg border border-[#D4C5AA] bg-[#FBF5E9] p-3">
-                  <Share2 className="mt-0.5 h-4 w-4 shrink-0 text-[#6B5876]" />
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="font-mono text-[10px] uppercase text-[#5C4E3E]">
-                        Public Social Channel
-                      </p>
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          lead.publicSocialUrl ? 'bg-[#5B6D49]' : 'bg-[#C7B79A]'
-                        }`}
-                      />
-                    </div>
-                    {lead.publicSocialUrl ? (
-                      <a
-                        href={lead.publicSocialUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block truncate font-mono text-xs font-semibold text-[#8C541A] hover:underline"
-                      >
-                        {lead.publicSocialUrl}
-                      </a>
-                    ) : (
-                      <p className="font-mono text-xs text-[#7A7162]">Not listed</p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Research Notes & Timeline Analysis */}
-            <div className="border-t border-[#D4C5AA] pt-4">
-              <div className="flex items-center justify-between">
-                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#8C541A]">
-                  RESEARCH NOTES &amp; TIMELINE ANALYSIS ({lead.researchNotes?.length ?? 0})
-                </p>
-                <span
-                  className={`animate-tva-stamp rounded border-2 px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-widest ${
-                    lead.verificationStatus === 'VERIFIED'
-                      ? 'border-[#5B6D49] bg-[#5B6D49]/10 text-[#3F4D32]'
-                      : 'border-[#B8732A] bg-[#B8732A]/10 text-[#8C541A]'
-                  }`}
-                >
-                  {lead.verificationStatus === 'VERIFIED'
-                    ? 'VERIFIED FOR TIMELINE'
-                    : 'AWAITING CLEARANCE'}
-                </span>
-              </div>
-
-              <div className="mt-3 space-y-3">
-                {lead.researchNotes && lead.researchNotes.length > 0 ? (
-                  lead.researchNotes.map((note) => (
-                    <div
-                      key={note.id}
-                      className="rounded-lg border border-[#C7B79A] bg-[#FFFDF8] p-4 text-xs"
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        {/* Main column */}
+        <div className="space-y-6 lg:col-span-2">
+          <section className="panel">
+            <div className="panel-header"><h2 className="panel-title">About this business</h2></div>
+            <div className="space-y-4 px-5 py-4">
+              <p className="leading-relaxed">{lead.description || <span className="text-fg-muted">No description recorded yet.</span>}</p>
+              <div>
+                <p className="mb-2 text-[13px] text-fg-muted">Possible service needs</p>
+                <div className="flex flex-wrap gap-2">
+                  {lead.serviceNeeds.length === 0 && <span className="text-[13px] text-fg-faint">None tagged yet</span>}
+                  {lead.serviceNeeds.map((sn) => (
+                    <Link
+                      key={sn.id}
+                      to={`/leads?serviceCategoryId=${sn.serviceCategory.id}`}
+                      className="rounded-md bg-brand-soft px-2 py-1 text-[13px] font-medium text-brand-ink hover:bg-brand/15"
                     >
-                      <div className="flex items-center justify-between border-b border-[#E2DBD0] pb-2 font-mono text-[11px] text-[#5C4E3E]">
-                        <span className="font-semibold text-[#1B1714]">
-                          {note.author.name} ({note.author.role})
-                        </span>
-                        <span>{new Date(note.createdAt).toLocaleString()}</span>
+                      {sn.serviceCategory.name}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <dl className="grid grid-cols-1 border-t border-line sm:grid-cols-2">
+              {channels.map((c, i) => (
+                <div key={c.label} className={`border-line px-5 py-3 ${i % 2 === 0 ? 'sm:border-r' : ''} ${i < 2 ? 'border-b' : ''}`}>
+                  <dt className="text-[12px] text-fg-muted">{c.label}</dt>
+                  <dd className="mt-1 truncate text-[14px]">
+                    {c.value && c.href ? (
+                      <a href={c.href} target={c.external ? '_blank' : undefined} rel="noreferrer" className="text-brand hover:underline">{c.value}</a>
+                    ) : (
+                      <span className="text-fg-faint">Not listed</span>
+                    )}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+
+          {/* Research notes */}
+          <section className="panel">
+            <div className="panel-header">
+              <h2 className="panel-title">Research notes</h2>
+              <span className="text-[13px] text-fg-muted">{lead.researchNotes?.length ?? 0}</span>
+            </div>
+            <div className="divide-y divide-line">
+              {lead.researchNotes && lead.researchNotes.length > 0 ? (
+                lead.researchNotes.map((note) => (
+                  <article key={note.id} className="px-5 py-4">
+                    <p className="text-[13px]">
+                      <span className="font-medium">{note.author.name}</span>
+                      <span className="text-fg-muted"> · {new Date(note.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}</span>
+                    </p>
+                    <div className="mt-2 grid grid-cols-1 gap-4 sm:grid-cols-2">
+                      <div>
+                        <p className="text-[12px] font-medium text-ok">Why it's a good prospect</p>
+                        <p className="mt-1 text-[14px] leading-relaxed">{note.suitabilityReason}</p>
                       </div>
-                      <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                        <div className="rounded border-l-4 border-[#5B6D49] bg-[#5B6D49]/8 p-2.5">
-                          <p className="font-mono text-[10px] font-semibold uppercase text-[#3F4D32]">
-                            PART I: SUITABILITY REASON
-                          </p>
-                          <p className="mt-1 text-[#1B1714]">{note.suitabilityReason}</p>
-                        </div>
-                        <div className="rounded border-l-4 border-[#B8732A] bg-[#B8732A]/10 p-2.5">
-                          <p className="font-mono text-[10px] font-semibold uppercase text-[#8C541A]">
-                            PART II: VERIFICATION NEEDED
-                          </p>
-                          <p className="mt-1 text-[#1B1714]">{note.verificationNeeded}</p>
-                        </div>
+                      <div>
+                        <p className="text-[12px] font-medium text-warn">Still to verify</p>
+                        <p className="mt-1 text-[14px] leading-relaxed">{note.verificationNeeded}</p>
                       </div>
                     </div>
-                  ))
-                ) : (
-                  <p className="font-mono text-xs text-[#5C4E3E]">No research notes added yet.</p>
-                )}
-              </div>
-
-              {/* Add Research Note Form */}
-              <form onSubmit={handleAddNote} className="bureau-panel-steel mt-4 space-y-3 p-4">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block font-mono text-[11px] font-semibold uppercase text-[#3F4D32]">
-                      Why Suitable for BASIXERA TECH *
-                    </label>
-                    <textarea
-                      required
-                      rows={3}
-                      value={suitabilityReason}
-                      onChange={(e) => setSuitabilityReason(e.target.value)}
-                      placeholder="Specific web, UI/UX, software, or AI opportunity..."
-                      className="bureau-input mt-1 w-full p-2.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-mono text-[11px] font-semibold uppercase text-[#8C541A]">
-                      What Needs Verification *
-                    </label>
-                    <textarea
-                      required
-                      rows={3}
-                      value={verificationNeeded}
-                      onChange={(e) => setVerificationNeeded(e.target.value)}
-                      placeholder="Open questions or details a Reviewer should verify..."
-                      className="bureau-input mt-1 w-full p-2.5 text-xs"
-                    />
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <button
-                    type="submit"
-                    disabled={savingNote}
-                    className="bureau-btn-primary inline-flex items-center gap-1.5 px-4 py-2 font-mono text-xs font-bold uppercase disabled:opacity-50"
-                  >
-                    <MessageSquarePlus className="h-3.5 w-3.5" />
-                    {savingNote ? 'Saving...' : '[ Add Research Note ]'}
-                  </button>
-                </div>
-              </form>
+                  </article>
+                ))
+              ) : (
+                <p className="px-5 py-6 text-[13px] text-fg-muted">No notes yet. Record why this business fits and what still needs checking.</p>
+              )}
             </div>
-          </div>
+            <form onSubmit={handleAddNote} className="space-y-3 border-t border-line bg-paper/50 px-5 py-4">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="suit" className="field-label">Why it's a good prospect</label>
+                  <textarea id="suit" required rows={3} value={suitabilityReason} onChange={(e) => setSuitabilityReason(e.target.value)} placeholder="e.g. Site isn't mobile-friendly and booking is by phone only" className="input" />
+                </div>
+                <div>
+                  <label htmlFor="ver" className="field-label">Still to verify</label>
+                  <textarea id="ver" required rows={3} value={verificationNeeded} onChange={(e) => setVerificationNeeded(e.target.value)} placeholder="e.g. Confirm the listed phone number is current" className="input" />
+                </div>
+              </div>
+              <div className="flex justify-end">
+                <button type="submit" disabled={savingNote} className="btn-primary">{savingNote ? 'Adding…' : 'Add note'}</button>
+              </div>
+            </form>
+          </section>
         </div>
 
-        {/* Right Folder Controls & Provenance */}
-        <div className="animate-tva-fade-up space-y-5 lg:col-span-4">
-          <section className="bureau-panel p-5">
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8C541A]">
-              7-Stage Pipeline Status
-            </h2>
-            <select
-              value={lead.status}
-              onChange={(e) => handleStatusChange(e.target.value as LeadStatus)}
-              className="bureau-input mt-3 w-full px-3 py-2 text-sm font-semibold"
-            >
+        {/* Side column: first on phones, so the decision isn't two screens down */}
+        <div className="order-first space-y-6 lg:order-none">
+          <section className="panel px-5 py-4">
+            <label htmlFor="stage" className="panel-title block">Stage</label>
+            <select id="stage" value={lead.status} onChange={(e) => handleStatusChange(e.target.value as LeadStatus)} className="input mt-2">
               {LEAD_STATUS_OPTIONS.map((opt) => {
-                const disabledForResearcher =
-                  user?.role === 'RESEARCHER' &&
-                  opt.value !== 'NEW' &&
-                  opt.value !== 'RESEARCHING';
+                const locked = user?.role === 'RESEARCHER' && opt.value !== 'NEW' && opt.value !== 'RESEARCHING';
                 return (
-                  <option key={opt.value} value={opt.value} disabled={disabledForResearcher}>
-                    {opt.label}
-                    {disabledForResearcher ? ' (Reviewer+)' : ''}
+                  <option key={opt.value} value={opt.value} disabled={locked}>
+                    {opt.label}{locked ? ' (reviewers only)' : ''}
                   </option>
                 );
               })}
             </select>
-            {user?.role === 'RESEARCHER' && (
-              <p className="mt-2 font-mono text-[10px] text-[#5C4E3E]">
-                Researchers update New &amp; Researching. Reviewers manage Reviewed through Converted.
-              </p>
-            )}
+            {user?.role === 'RESEARCHER' && <p className="field-hint">Researchers can set New or Researching. A reviewer moves it further.</p>}
           </section>
 
-          <section className="bureau-panel p-5">
-            <h2 className="font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#5B6D49]">
-              Verification Audit Stamp
-            </h2>
-            <div className="mt-3 flex items-center gap-2">
+          <section className="panel px-5 py-4">
+            <div className="flex items-center justify-between">
+              <h2 className="panel-title">Verification</h2>
               <VerificationBadge status={lead.verificationStatus} />
             </div>
             {lead.verifiedBy && (
-              <p className="mt-2 font-mono text-[11px] text-[#5C4E3E]">
-                Verified by <strong className="text-[#1B1714]">{lead.verifiedBy.name}</strong> on{' '}
-                {lead.verifiedAt ? new Date(lead.verifiedAt).toLocaleDateString() : ''}
+              <p className="mt-2 text-[13px] text-fg-muted">
+                By {lead.verifiedBy.name}{lead.verifiedAt ? ` on ${fmtDate(lead.verifiedAt)}` : ''}
               </p>
             )}
 
-            {canReview ? (
-              <div className="mt-4 flex flex-col gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleVerify('VERIFIED')}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3F4D32] bg-[#5B6D49] px-3 py-2 font-mono text-xs font-bold uppercase text-[#FBF5E9] transition hover:bg-[#4C5C3D]"
-                >
-                  <CheckCircle2 className="h-4 w-4" />
-                  [ Commit Verified ]
-                </button>
-                <div className="grid grid-cols-2 gap-2">
+            {canReview && (
+              <>
+                <p className="mt-4 text-[13px] text-fg-muted">Check the source before you decide</p>
+                <SourceCite name={lead.sourceName} url={lead.sourceUrl} date={lead.researchDate} className="mt-1" />
+                <div className="mt-4 space-y-2">
                   <button
                     type="button"
-                    onClick={() => handleVerify('PENDING_REVIEW')}
-                    className="rounded-lg border border-[#B8732A] bg-[#B8732A]/12 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase text-[#8C541A] hover:bg-[#B8732A]/20"
+                    onClick={() => handleVerify('VERIFIED')}
+                    disabled={reviewBusy || lead.verificationStatus === 'VERIFIED'}
+                    className="btn w-full bg-ok text-white hover:bg-ok/90"
                   >
-                    [ Re-Audit ]
+                    {lead.verificationStatus === 'VERIFIED' ? 'Verified' : 'Mark verified'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => handleVerify('NEEDS_CORRECTION')}
-                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase text-[#823628] hover:bg-[#A64B3A]/20"
-                  >
-                    <ShieldAlert className="h-3.5 w-3.5" />
-                    [ Flag ]
-                  </button>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => handleVerify('PENDING_REVIEW')}
+                      disabled={reviewBusy || lead.verificationStatus === 'PENDING_REVIEW'}
+                      className="btn-secondary"
+                    >
+                      Send to review
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setFlagOpen((v) => !v)}
+                      disabled={reviewBusy || lead.verificationStatus === 'NEEDS_CORRECTION'}
+                      aria-expanded={flagOpen}
+                      className="btn-danger"
+                    >
+                      Flag issue
+                    </button>
+                  </div>
                 </div>
-              </div>
-            ) : (
-              <p className="mt-3 font-mono text-[10px] text-[#5C4E3E]">
-                Only Reviewer or Admin roles can mark leads Verified.
+                {flagOpen && (
+                  <form
+                    className="mt-3 space-y-2 rounded-lg border border-bad/25 bg-bad-soft/50 p-3"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      handleVerify('NEEDS_CORRECTION', flagReason.trim());
+                    }}
+                  >
+                    <label htmlFor="flag-reason" className="field-label">What needs correcting?</label>
+                    <textarea
+                      id="flag-reason"
+                      required
+                      minLength={5}
+                      rows={3}
+                      autoFocus
+                      value={flagReason}
+                      onChange={(e) => setFlagReason(e.target.value)}
+                      placeholder="e.g. Source link is a dead page; phone number doesn't match the website"
+                      className="input"
+                    />
+                    <div className="flex justify-end gap-2">
+                      <button type="button" onClick={() => { setFlagOpen(false); setFlagReason(''); }} className="btn-ghost">Cancel</button>
+                      <button type="submit" disabled={reviewBusy || flagReason.trim().length < 5} className="btn bg-bad text-white hover:bg-bad/90">
+                        Flag issue
+                      </button>
+                    </div>
+                  </form>
+                )}
+              </>
+            )}
+
+            {!canReview && (
+              <p className="mt-2 text-[13px] text-fg-muted">
+                {lead.verificationStatus === 'PENDING_REVIEW'
+                  ? 'Waiting for a reviewer to check the source.'
+                  : 'A reviewer confirms the source before a lead counts as verified.'}
               </p>
+            )}
+            {!canReview && canSubmit && lead.verificationStatus === 'UNVERIFIED' && (
+              <button type="button" onClick={handleSubmitForReview} disabled={reviewBusy} className="btn-primary mt-3 w-full">
+                Submit for review
+              </button>
+            )}
+
+            {reviewMessage && (
+              <div role="status" className="mt-3 rounded-lg border border-ok/30 bg-ok-soft px-3 py-2 text-[13px] text-ok">
+                <p>{reviewMessage}</p>
+                {canReview &&
+                  (nextLeadId ? (
+                    <button
+                      type="button"
+                      onClick={() => navigate(`/leads/${nextLeadId}`)}
+                      className="mt-1 inline-flex items-center gap-1 font-medium text-brand hover:underline"
+                    >
+                      Review next lead <ArrowRight className="h-4 w-4" />
+                    </button>
+                  ) : (
+                    <p className="mt-1 text-fg-muted">Nothing else is waiting for review.</p>
+                  ))}
+              </div>
             )}
           </section>
 
-          <section className="bureau-panel p-5 text-xs">
-            <h2 className="border-b border-[#D4C5AA] pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#8C541A]">
-              Source Provenance
-            </h2>
-            <dl className="mt-3 space-y-2.5">
+          <section className="panel">
+            <div className="panel-header"><h2 className="panel-title">Source</h2></div>
+            <dl className="space-y-3 px-5 py-4 text-[14px]">
+              <div><dt className="text-[12px] text-fg-muted">Found via</dt><dd>{lead.sourceName} <span className="text-fg-muted">({sourceTypeLabel})</span></dd></div>
               <div>
-                <dt className="font-mono text-[10px] uppercase text-[#7A7162]">Source Type</dt>
-                <dd className="font-mono font-semibold text-[#1B1714]">{lead.sourceType}</dd>
-              </div>
-              <div>
-                <dt className="font-mono text-[10px] uppercase text-[#7A7162]">Source Name</dt>
-                <dd className="font-semibold text-[#1B1714]">{lead.sourceName}</dd>
-              </div>
-              <div>
-                <dt className="font-mono text-[10px] uppercase text-[#7A7162]">Source URL</dt>
+                <dt className="text-[12px] text-fg-muted">Source link</dt>
                 <dd>
-                  <a
-                    href={lead.sourceUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 break-all font-mono text-[11px] text-[#8C541A] hover:underline"
-                  >
+                  <a href={lead.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-start gap-1 break-all text-brand hover:underline">
                     {lead.sourceUrl}
-                    <ExternalLink className="h-3 w-3 shrink-0" />
+                    <ExternalLink className="mt-1 h-3 w-3 shrink-0" />
                   </a>
                 </dd>
               </div>
-              <div>
-                <dt className="font-mono text-[10px] uppercase text-[#7A7162]">Research Date</dt>
-                <dd className="font-mono font-medium text-[#1B1714]">
-                  {lead.researchDate.slice(0, 10)}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-mono text-[10px] uppercase text-[#7A7162]">Created By</dt>
-                <dd className="font-medium text-[#1B1714]">
-                  {lead.createdBy.name} ({lead.createdBy.role})
-                </dd>
-              </div>
+              <div><dt className="text-[12px] text-fg-muted">Research date</dt><dd>{fmtDate(lead.researchDate)}</dd></div>
+              <div><dt className="text-[12px] text-fg-muted">Added by</dt><dd>{lead.createdBy.name}</dd></div>
             </dl>
           </section>
 
-          <section className="bureau-panel p-5">
-            <h2 className="border-b border-[#D4C5AA] pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#6B5876]">
-              Chronology Log
-            </h2>
-            <ul className="mt-3 space-y-2.5 text-xs">
+          <section className="panel">
+            <div className="panel-header"><h2 className="panel-title">History</h2></div>
+            <ol className="space-y-4 px-5 py-4">
               {lead.activityLogs?.map((log) => (
-                <li key={log.id} className="border-l-2 border-[#B8732A] pl-3">
-                  <p className="font-mono text-[11px] font-semibold text-[#1B1714]">{log.action}</p>
-                  <p className="font-mono text-[10px] text-[#5C4E3E]">
-                    {log.actor.name} / {new Date(log.createdAt).toLocaleString()}
+                <li key={log.id} className="relative pl-5 text-[13px]">
+                  <span className="absolute left-0 top-1.5 h-2 w-2 rounded-full bg-line-strong" aria-hidden />
+                  <p className="font-medium">{historyLabel(log)}</p>
+                  {log.action === 'FLAGGED_CORRECTION' && typeof log.details?.comment === 'string' && (
+                    <p className="text-[13px] text-fg">“{log.details.comment}”</p>
+                  )}
+                  <p className="text-[12px] text-fg-muted">
+                    {log.actor.name} · {new Date(log.createdAt).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}
                   </p>
                 </li>
               ))}
-            </ul>
+            </ol>
           </section>
         </div>
       </div>
 
-      <LeadFormModal
-        open={editOpen}
-        onClose={() => setEditOpen(false)}
-        onSaved={() => fetchDetail()}
-        categories={categories}
-        initialLead={lead}
-      />
+      <LeadFormModal open={editOpen} onClose={() => setEditOpen(false)} onSaved={() => fetchDetail()} categories={categories} initialLead={lead} />
     </div>
   );
 }

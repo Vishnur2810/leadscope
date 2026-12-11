@@ -1,31 +1,12 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  Archive,
-  ExternalLink,
-  FileSpreadsheet,
-  FileText,
-  Filter,
-  FolderKanban,
-  Plus,
-  RotateCcw,
-  Search,
-} from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Download, ExternalLink, FileText, Plus, Search, SlidersHorizontal, Upload, X } from 'lucide-react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import {
-  ArchivedBadge,
-  LeadStatusBadge,
-  SampleDataBadge,
-  VerificationBadge,
-} from '../components/Badges';
+import { ArchivedBadge, LeadStatusBadge, SampleDataBadge, SourceCite, VerificationBadge } from '../components/Badges';
 import { CsvImportModal } from '../components/CsvImportModal';
 import { LeadFormModal } from '../components/LeadFormModal';
+import { PageHeader } from '../components/Layout';
 import { api } from '../services/api';
-import {
-  LEAD_STATUS_OPTIONS,
-  Lead,
-  ServiceCategory,
-  VERIFICATION_STATUS_OPTIONS,
-} from '../types';
+import { LEAD_STATUS_OPTIONS, Lead, ServiceCategory, VERIFICATION_STATUS_OPTIONS } from '../types';
 
 export function LeadsPage() {
   const navigate = useNavigate();
@@ -43,6 +24,7 @@ export function LeadsPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [addOpen, setAddOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const q = searchParams.get('q') ?? '';
   const industry = searchParams.get('industry') ?? '';
@@ -64,8 +46,52 @@ export function LeadsPage() {
     setSearchParams(next);
   };
 
+  // Search waits until typing pauses, so each keystroke doesn't hit the API.
+  const [searchInput, setSearchInput] = useState(q);
+  const firstSearch = useRef(true);
+  useEffect(() => {
+    if (firstSearch.current) {
+      firstSearch.current = false;
+      return;
+    }
+    const t = setTimeout(() => {
+      if (searchInput.trim() !== q) updateFilter('q', searchInput.trim());
+    }, 300);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchInput]);
+
   const resetFilters = () => {
+    setSearchInput('');
     setSearchParams({});
+  };
+
+  // A selection only makes sense for the list it was made in: clear it when filters change.
+  const filterKey = [q, industry, location, serviceCategoryId, status, verificationStatus, archived, pendingReview, fromDate, toDate].join('|');
+  const lastFilterKey = useRef(filterKey);
+  useEffect(() => {
+    if (lastFilterKey.current !== filterKey) {
+      lastFilterKey.current = filterKey;
+      setSelectedIds([]);
+    }
+  }, [filterKey]);
+
+  /** The current filters as a query string the Reports page understands. */
+  const reportQuery = () => {
+    const qs = new URLSearchParams();
+    const add = (k: string, v: string) => {
+      if (v) qs.set(k, v);
+    };
+    add('q', q);
+    add('industry', industry);
+    add('location', location);
+    add('serviceCategoryId', serviceCategoryId);
+    add('status', status);
+    add('verificationStatus', pendingReview ? '' : verificationStatus);
+    if (archived !== 'active') qs.set('archived', archived);
+    add('fromDate', fromDate);
+    add('toDate', toDate);
+    return qs.toString();
   };
 
   const fetchLeads = useCallback(async () => {
@@ -96,392 +122,334 @@ export function LeadsPage() {
       setLocations(leadsRes.facets.locations);
       setCategories(catRes.categories);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load leads.');
+      setError(err instanceof Error ? `${err.message} Reload the page to try again.` : 'Could not load leads. Reload the page to try again.');
     } finally {
       setLoading(false);
     }
-  }, [
-    q,
-    industry,
-    location,
-    serviceCategoryId,
-    status,
-    verificationStatus,
-    archived,
-    pendingReview,
-    fromDate,
-    toDate,
-    page,
-  ]);
+  }, [q, industry, location, serviceCategoryId, status, verificationStatus, archived, pendingReview, fromDate, toDate, page]);
 
   useEffect(() => {
     fetchLeads();
   }, [fetchLeads]);
 
+  // "Add lead" links elsewhere in the app point to /leads?new=true
+  useEffect(() => {
+    if (searchParams.get('new') === 'true') {
+      setAddOpen(true);
+      const next = new URLSearchParams(searchParams);
+      next.delete('new');
+      setSearchParams(next, { replace: true });
+    }
+  }, [searchParams, setSearchParams]);
+
+  const activeFilterCount =
+    [industry, location, serviceCategoryId, status, verificationStatus, fromDate, toDate].filter(Boolean).length +
+    (pendingReview ? 1 : 0) +
+    (archived !== 'active' ? 1 : 0);
+
   const toggleSelect = (id: string) => {
-    setSelectedIds((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
-    );
+    setSelectedIds((prev) => (prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]));
   };
 
   const toggleSelectAllVisible = () => {
     const visibleIds = leads.map((l) => l.id);
     const allSelected = visibleIds.every((id) => selectedIds.includes(id));
-    if (allSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
-    } else {
-      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
-    }
+    if (allSelected) setSelectedIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    else setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
   };
 
-  const goToReportsWithSelection = () => {
-    const qs = selectedIds.length > 0 ? `?ids=${selectedIds.join(',')}` : '';
-    navigate(`/reports${qs}`);
+  const notesLabel = (lead: Lead) => {
+    const n = lead._count?.researchNotes ?? 0;
+    return `${n} ${n === 1 ? 'note' : 'notes'}`;
   };
+  const rq = reportQuery();
+  const exportHref = `/reports${rq ? `?${rq}` : ''}`;
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-[#C9BFA8] pb-4">
-        <div>
-          <p className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#2E5A88]">
-            <FolderKanban className="h-3.5 w-3.5" />
-            02 // LEAD DOSSIER INDEX
-          </p>
-          <h1 className="mt-1 font-display text-3xl font-bold text-[#1B1714]">
-            Business Lead Directory
-          </h1>
-          <p className="mt-1 font-mono text-xs text-[#6B6254]">
-            {total} RECORD{total === 1 ? '' : 'S'} MATCHED // SOURCE-ATTRIBUTED &amp; DUPLICATE-GUARDED
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          {selectedIds.length > 0 && (
-            <button
-              type="button"
-              onClick={goToReportsWithSelection}
-              className="inline-flex items-center gap-2 rounded-lg border border-[#B8732A] bg-[#B8732A]/15 px-3.5 py-2 font-mono text-xs font-semibold uppercase text-[#8C541A] transition hover:bg-[#B8732A]/25"
-            >
-              <FileText className="h-3.5 w-3.5" />
-              Export Selected ({selectedIds.length})
+    <div>
+      <PageHeader
+        title="Leads"
+        description={`${total} ${total === 1 ? 'business matches' : 'businesses match'}. Every record keeps its source and research date.`}
+        actions={
+          <>
+            <button type="button" onClick={() => setImportOpen(true)} className="btn-secondary">
+              <Upload className="h-4 w-4" />
+              Import CSV
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="bureau-btn-secondary inline-flex items-center gap-2 px-3.5 py-2 font-mono text-xs font-semibold uppercase"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-[#4B7465]" />
-            Import CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => setAddOpen(true)}
-            className="bureau-btn-primary inline-flex items-center gap-2 px-4 py-2 font-mono text-xs font-bold uppercase"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            Add Lead
-          </button>
-        </div>
-      </div>
+            <button type="button" onClick={() => setAddOpen(true)} className="btn-primary">
+              <Plus className="h-4 w-4" />
+              Add lead
+            </button>
+          </>
+        }
+      />
 
-      {/* Multi-Facet Query Panel */}
-      <div className="bureau-panel p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#D7CFC0] pb-3">
-          <div className="flex items-center gap-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#1B1714]">
-            <Filter className="h-3.5 w-3.5 text-[#2E5A88]" />
-            Multi-Facet Query Controls
-          </div>
-
+      <div className="panel overflow-hidden">
+        {/* Filters */}
+        <div className="space-y-3 border-b border-line p-4">
           <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fg-faint" />
+              <input
+                type="search"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search"
+                aria-label="Search leads by business, website or source"
+                className="input pl-9"
+              />
+            </div>
             <button
               type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              aria-controls="lead-filters"
+              className="btn-secondary md:hidden"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              Filters{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+            </button>
+            <button
+              type="button"
+              aria-pressed={pendingReview}
               onClick={() => updateFilter('pendingReview', pendingReview ? '' : 'true')}
-              className={`rounded-full border px-3 py-1 font-mono text-[11px] font-semibold uppercase transition ${
-                pendingReview
-                  ? 'border-[#B8732A] bg-[#B8732A] text-[#FAF6EE]'
-                  : 'border-[#B8732A]/50 bg-[#B8732A]/12 text-[#8C541A] hover:bg-[#B8732A]/20'
-              }`}
+              className={`btn ${pendingReview ? 'bg-warn-soft text-warn ring-1 ring-warn/30' : 'border border-line-strong bg-white text-fg hover:bg-paper'}`}
+              title="Unverified, pending review or needing correction"
             >
-              Pending Audit Queue
+              Needs review
             </button>
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="bureau-btn-secondary inline-flex items-center gap-1 px-3 py-1 font-mono text-[11px] font-semibold uppercase"
+            {activeFilterCount > 0 && (
+              <button type="button" onClick={resetFilters} className="btn-ghost">
+                <X className="h-4 w-4" />
+                Clear filters ({activeFilterCount})
+              </button>
+            )}
+            <Link to={exportHref} className="btn-ghost ml-auto" title="Open these leads in Reports to download a CSV or PDF">
+              <FileText className="h-4 w-4" />
+              Export these
+            </Link>
+          </div>
+
+          <div id="lead-filters" className={`${filtersOpen ? 'grid' : 'hidden'} grid-cols-1 gap-2 sm:grid-cols-2 md:grid md:grid-cols-4`}>
+            <select value={industry} onChange={(e) => updateFilter('industry', e.target.value)} className="input" aria-label="Industry">
+              <option value="">Any industry</option>
+              {industries.map((ind) => (
+                <option key={ind} value={ind}>{ind}</option>
+              ))}
+            </select>
+            <select value={location} onChange={(e) => updateFilter('location', e.target.value)} className="input" aria-label="Location">
+              <option value="">Any location</option>
+              {locations.map((loc) => (
+                <option key={loc} value={loc}>{loc}</option>
+              ))}
+            </select>
+            <select value={serviceCategoryId} onChange={(e) => updateFilter('serviceCategoryId', e.target.value)} className="input" aria-label="Service need">
+              <option value="">Any service need</option>
+              {categories.map((cat) => (
+                <option key={cat.id} value={cat.id}>{cat.name}</option>
+              ))}
+            </select>
+            <select value={status} onChange={(e) => updateFilter('status', e.target.value)} className="input" aria-label="Stage">
+              <option value="">Any stage</option>
+              {LEAD_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <select
+              value={pendingReview ? '' : verificationStatus}
+              disabled={pendingReview}
+              onChange={(e) => updateFilter('verificationStatus', e.target.value)}
+              className="input"
+              aria-label="Verification"
             >
-              <RotateCcw className="h-3 w-3" />
-              Reset
-            </button>
+              <option value="">Any verification</option>
+              {VERIFICATION_STATUS_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>{opt.label}</option>
+              ))}
+            </select>
+            <select value={archived} onChange={(e) => updateFilter('archived', e.target.value)} className="input" aria-label="Archive">
+              <option value="active">Active only</option>
+              <option value="archived">Archived only</option>
+              <option value="all">Active and archived</option>
+            </select>
+            <label className="input flex items-center gap-2 py-0 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15">
+              <span className="shrink-0 text-[13px] text-fg-muted">Researched from</span>
+              <input type="date" value={fromDate} onChange={(e) => updateFilter('fromDate', e.target.value)} className="min-w-0 flex-1 bg-transparent py-2 text-[14px] outline-none" />
+            </label>
+            <label className="input flex items-center gap-2 py-0 focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/15">
+              <span className="shrink-0 text-[13px] text-fg-muted">to</span>
+              <input type="date" value={toDate} onChange={(e) => updateFilter('toDate', e.target.value)} className="min-w-0 flex-1 bg-transparent py-2 text-[14px] outline-none" />
+            </label>
           </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="relative">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#847A68]" />
-            <input
-              value={q}
-              onChange={(e) => updateFilter('q', e.target.value)}
-              placeholder="Search name, website, source..."
-              className="bureau-input w-full py-2 pl-9 pr-3 font-mono text-xs"
-            />
-          </div>
-
-          <select
-            value={industry}
-            onChange={(e) => updateFilter('industry', e.target.value)}
-            className="bureau-input px-3 py-2 font-mono text-xs"
-          >
-            <option value="">All Industries</option>
-            {industries.map((ind) => (
-              <option key={ind} value={ind}>
-                {ind}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={location}
-            onChange={(e) => updateFilter('location', e.target.value)}
-            className="bureau-input px-3 py-2 font-mono text-xs"
-          >
-            <option value="">All Locations</option>
-            {locations.map((loc) => (
-              <option key={loc} value={loc}>
-                {loc}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={serviceCategoryId}
-            onChange={(e) => updateFilter('serviceCategoryId', e.target.value)}
-            className="bureau-input px-3 py-2 font-mono text-xs"
-          >
-            <option value="">All Service Needs</option>
-            {categories.map((cat) => (
-              <option key={cat.id} value={cat.id}>
-                {cat.name}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={status}
-            onChange={(e) => updateFilter('status', e.target.value)}
-            className="bureau-input px-3 py-2 font-mono text-xs"
-          >
-            <option value="">All 7 Pipeline Stages</option>
-            {LEAD_STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={pendingReview ? '' : verificationStatus}
-            disabled={pendingReview}
-            onChange={(e) => updateFilter('verificationStatus', e.target.value)}
-            className="bureau-input px-3 py-2 font-mono text-xs disabled:opacity-45"
-          >
-            <option value="">All Verification States</option>
-            {VERIFICATION_STATUS_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={archived}
-            onChange={(e) => updateFilter('archived', e.target.value)}
-            className="bureau-input px-3 py-2 font-mono text-xs"
-          >
-            <option value="active">Active Leads Only</option>
-            <option value="archived">Archived Vault Only</option>
-            <option value="all">Active + Archived</option>
-          </select>
-
-          <div className="flex items-center gap-2">
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => updateFilter('fromDate', e.target.value)}
-              aria-label="From research date"
-              className="bureau-input w-1/2 px-2 py-2 font-mono text-xs"
-            />
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => updateFilter('toDate', e.target.value)}
-              aria-label="To research date"
-              className="bureau-input w-1/2 px-2 py-2 font-mono text-xs"
-            />
-          </div>
-        </div>
-      </div>
-
-      {error && (
-        <div className="rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 px-4 py-3 font-mono text-xs text-[#823628]">
-          {error}
-        </div>
-      )}
-
-      {/* Dossier Table */}
-      <div className="bureau-panel overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="min-w-full divide-y divide-[#D7CFC0] text-left text-xs">
-            <thead className="bg-[#1B1714] font-mono text-[10px] uppercase tracking-[0.15em] text-[#D89B56]">
-              <tr>
-                <th className="w-10 px-4 py-3.5">
-                  <input
-                    type="checkbox"
-                    checked={leads.length > 0 && leads.every((l) => selectedIds.includes(l.id))}
-                    onChange={toggleSelectAllVisible}
-                    aria-label="Select all visible leads"
-                    className="h-4 w-4 accent-[#2E5A88]"
-                  />
-                </th>
-                <th className="px-4 py-3.5">Business Entity</th>
-                <th className="px-4 py-3.5">Service Needs</th>
-                <th className="px-4 py-3.5">Pipeline Stage</th>
-                <th className="px-4 py-3.5">Audit Stamp</th>
-                <th className="px-4 py-3.5">Source &amp; Date</th>
-                <th className="px-4 py-3.5 text-right">Dossier</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#E2DBD0] bg-[#FAF6EE]">
-              {loading ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center font-mono text-xs text-[#6B6254]">
-                    LOADING LIVE LEADS FROM POSTGRESQL...
-                  </td>
-                </tr>
-              ) : leads.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="px-4 py-10 text-center font-mono text-xs text-[#6B6254]">
-                    NO LEADS MATCH YOUR CURRENT FILTERS.
-                  </td>
-                </tr>
-              ) : (
-                leads.map((lead) => (
-                  <tr key={lead.id} className="transition hover:bg-[#EDE7DA]/70">
-                    <td className="px-4 py-3.5 align-top">
-                      <input
-                        type="checkbox"
-                        checked={selectedIds.includes(lead.id)}
-                        onChange={() => toggleSelect(lead.id)}
-                        aria-label={`Select ${lead.businessName}`}
-                        className="mt-0.5 h-4 w-4 accent-[#2E5A88]"
-                      />
-                    </td>
-                    <td className="px-4 py-3.5 align-top">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Link
-                          to={`/leads/${lead.id}`}
-                          className="font-display text-sm font-bold text-[#1B1714] hover:text-[#2E5A88] hover:underline"
-                        >
-                          {lead.businessName}
-                        </Link>
-                        {lead.isSampleData && <SampleDataBadge />}
-                        {lead.isArchived && <ArchivedBadge />}
-                      </div>
-                      <p className="mt-0.5 font-mono text-[11px] text-[#6B6254]">
-                        {lead.industry} / {lead.location}
-                      </p>
-                      {lead.websiteUrl && (
-                        <a
-                          href={lead.websiteUrl}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mt-0.5 inline-flex items-center gap-1 font-mono text-[11px] text-[#2E5A88] hover:underline"
-                        >
-                          {lead.normalizedDomain || lead.websiteUrl}
-                          <ExternalLink className="h-3 w-3" />
-                        </a>
-                      )}
-                    </td>
-                    <td className="px-4 py-3.5 align-top">
-                      <div className="flex flex-wrap gap-1">
-                        {lead.serviceNeeds.map((sn) => (
-                          <span
-                            key={sn.id}
-                            className="rounded border border-[#C9BFA8] bg-[#EDE7DA] px-2 py-0.5 font-mono text-[10px] font-medium text-[#1B1714]"
-                          >
-                            {sn.serviceCategory.name}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 align-top">
-                      <LeadStatusBadge status={lead.status} />
-                    </td>
-                    <td className="px-4 py-3.5 align-top">
-                      <VerificationBadge status={lead.verificationStatus} />
-                    </td>
-                    <td className="px-4 py-3.5 align-top">
-                      <p className="font-medium text-[#1B1714]">{lead.sourceName}</p>
-                      <p className="font-mono text-[11px] text-[#6B6254]">
-                        {lead.researchDate.slice(0, 10)} / {lead._count?.researchNotes ?? 0} notes
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-right align-top">
-                      <Link
-                        to={`/leads/${lead.id}`}
-                        className="bureau-btn-secondary inline-flex items-center gap-1 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase"
-                      >
-                        {lead.isArchived && <Archive className="h-3 w-3" />}
-                        Inspect
-                      </Link>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between border-t border-[#D7CFC0] bg-[#EDE7DA] px-4 py-3 font-mono text-xs text-[#4A4338]">
-            <span>
-              PAGE {page} OF {totalPages}
+        {/* Selection bar */}
+        {selectedIds.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-brand-soft px-4 py-3 text-[13px]">
+            <span className="font-medium text-brand-ink">
+              {selectedIds.length} {selectedIds.length === 1 ? 'lead' : 'leads'} selected
             </span>
             <div className="flex gap-2">
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => updateFilter('page', String(page - 1))}
-                className="bureau-btn-secondary px-3 py-1 font-semibold uppercase disabled:opacity-40"
-              >
-                Prev
+              <button type="button" onClick={() => setSelectedIds([])} className="btn-ghost py-2">
+                Clear
               </button>
-              <button
-                type="button"
-                disabled={page >= totalPages}
-                onClick={() => updateFilter('page', String(page + 1))}
-                className="bureau-btn-secondary px-3 py-1 font-semibold uppercase disabled:opacity-40"
-              >
-                Next
+              <button type="button" onClick={() => navigate(`/reports?ids=${selectedIds.join(',')}`)} className="btn-primary py-2">
+                <Download className="h-4 w-4" />
+                Review export ({selectedIds.length})
+              </button>
+            </div>
+          </div>
+        )}
+
+        {error && (
+          <div role="alert" className="border-b border-bad/20 bg-bad-soft px-4 py-3 text-[13px] text-bad">
+            {error}
+          </div>
+        )}
+
+        {loading ? (
+          <div className="space-y-2 p-4" aria-busy="true">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="h-12 animate-pulse rounded-lg bg-paper" />
+            ))}
+          </div>
+        ) : leads.length === 0 ? (
+          <div className="px-4 py-16 text-center">
+            <p className="font-medium">No leads match these filters</p>
+            <p className="mt-1 text-fg-muted">Clear a filter, or add the business as a new lead.</p>
+          </div>
+        ) : (
+          <>
+            {/* Phone: one card per lead */}
+            <ul className="divide-y divide-line md:hidden">
+              {leads.map((lead) => (
+                <li key={lead.id} className={`flex gap-3 px-4 py-4 ${selectedIds.includes(lead.id) ? 'bg-brand-soft/50' : ''}`}>
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.includes(lead.id)}
+                    onChange={() => toggleSelect(lead.id)}
+                    aria-label={`Select ${lead.businessName}`}
+                    className="mt-1 h-4 w-4 shrink-0 accent-brand"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Link to={`/leads/${lead.id}`} className="font-medium text-fg hover:text-brand">
+                        {lead.businessName}
+                      </Link>
+                      {lead.isArchived && <ArchivedBadge />}
+                    </div>
+                    <p className="mt-1 text-[12px] text-fg-muted">
+                      {lead.industry} · {lead.location}
+                      {lead.isSampleData && <> · <SampleDataBadge /></>}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
+                      <LeadStatusBadge status={lead.status} />
+                      <VerificationBadge status={lead.verificationStatus} />
+                    </div>
+                    <SourceCite stacked name={lead.sourceName} url={lead.sourceUrl} date={lead.researchDate} meta={notesLabel(lead)} className="mt-2" />
+                  </div>
+                </li>
+              ))}
+            </ul>
+
+            {/* Tablet and desktop: table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="table min-w-[860px]">
+                <thead>
+                  <tr>
+                    <th className="w-10">
+                      <input
+                        type="checkbox"
+                        checked={leads.length > 0 && leads.every((l) => selectedIds.includes(l.id))}
+                        onChange={toggleSelectAllVisible}
+                        aria-label="Select all leads on this page"
+                        className="h-4 w-4 accent-brand"
+                      />
+                    </th>
+                    <th>Business</th>
+                    <th>Service needs</th>
+                    <th>Stage</th>
+                    <th>Verification</th>
+                    <th>Source</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {leads.map((lead) => (
+                    <tr
+                      key={lead.id}
+                      className={`cursor-pointer ${selectedIds.includes(lead.id) ? 'bg-brand-soft/50' : ''}`}
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('a,input,button')) return;
+                        navigate(`/leads/${lead.id}`);
+                      }}
+                    >
+                      <td>
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(lead.id)}
+                          onChange={() => toggleSelect(lead.id)}
+                          aria-label={`Select ${lead.businessName}`}
+                          className="h-4 w-4 accent-brand"
+                        />
+                      </td>
+                      <td className="max-w-[300px]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Link to={`/leads/${lead.id}`} className="font-medium text-fg hover:text-brand">
+                            {lead.businessName}
+                          </Link>
+                          {lead.isArchived && <ArchivedBadge />}
+                        </div>
+                        <p className="mt-1 text-[12px] text-fg-muted">
+                          {lead.industry} · {lead.location}
+                          {lead.isSampleData && <> · <SampleDataBadge /></>}
+                        </p>
+                        {lead.websiteUrl && (
+                          <a href={lead.websiteUrl} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[12px] text-brand hover:underline">
+                            {lead.normalizedDomain || lead.websiteUrl}
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
+                      </td>
+                      <td>
+                        <div className="flex max-w-[220px] flex-wrap gap-1">
+                          {lead.serviceNeeds.length === 0 && <span className="text-fg-faint">None tagged</span>}
+                          {lead.serviceNeeds.map((sn) => (
+                            <span key={sn.id} className="rounded-md bg-paper px-2 py-1 text-[12px] text-fg-muted">
+                              {sn.serviceCategory.name}
+                            </span>
+                          ))}
+                        </div>
+                      </td>
+                      <td><LeadStatusBadge status={lead.status} /></td>
+                      <td><VerificationBadge status={lead.verificationStatus} /></td>
+                      <td className="max-w-[260px]">
+                        <SourceCite stacked name={lead.sourceName} url={lead.sourceUrl} date={lead.researchDate} meta={notesLabel(lead)} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between border-t border-line px-4 py-3 text-[13px] text-fg-muted">
+            <span>Page {page} of {totalPages}</span>
+            <div className="flex gap-2">
+              <button type="button" disabled={page <= 1} onClick={() => updateFilter('page', String(page - 1))} className="btn-secondary py-2">
+                <ChevronLeft className="h-4 w-4" /> Previous
+              </button>
+              <button type="button" disabled={page >= totalPages} onClick={() => updateFilter('page', String(page + 1))} className="btn-secondary py-2">
+                Next <ChevronRight className="h-4 w-4" />
               </button>
             </div>
           </div>
         )}
       </div>
 
-      <LeadFormModal
-        open={addOpen}
-        onClose={() => setAddOpen(false)}
-        onSaved={() => fetchLeads()}
-        categories={categories}
-      />
-
-      <CsvImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onImported={() => fetchLeads()}
-      />
+      <LeadFormModal open={addOpen} onClose={() => setAddOpen(false)} onSaved={() => fetchLeads()} categories={categories} />
+      <CsvImportModal open={importOpen} onClose={() => setImportOpen(false)} onImported={() => fetchLeads()} />
     </div>
   );
 }
