@@ -9,7 +9,6 @@ import {
   SourceType,
 } from '../types';
 import { DuplicateWarningBanner } from './DuplicateWarningBanner';
-import { DiscardBar, useDiscardGuard } from './DiscardGuard';
 
 interface Props {
   open: boolean;
@@ -42,8 +41,6 @@ export function LeadFormModal({ open, onClose, onSaved, categories, initialLead 
   const [duplicates, setDuplicates] = useState<DuplicateMatch[]>([]);
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [dirty, setDirty] = useState(false);
-  const guard = useDiscardGuard(open, dirty && !submitting, onClose);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -51,7 +48,6 @@ export function LeadFormModal({ open, onClose, onSaved, categories, initialLead 
     setError(null);
     setDuplicates([]);
     setConfirmDuplicate(false);
-    setDirty(false);
 
     if (initialLead) {
       setBusinessName(initialLead.businessName);
@@ -116,7 +112,6 @@ export function LeadFormModal({ open, onClose, onSaved, categories, initialLead 
   if (!open) return null;
 
   const toggleCategory = (id: string) => {
-    setDirty(true);
     setSelectedCategoryIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
@@ -187,15 +182,14 @@ export function LeadFormModal({ open, onClose, onSaved, categories, initialLead 
           </div>
           <button
             type="button"
-            onClick={guard.requestClose}
-            aria-label="Close"
+            onClick={onClose}
             className="rounded-lg border border-[#4A3F35] p-1.5 text-[#D7CFC0] hover:border-[#B8732A] hover:text-white"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} onChange={() => setDirty(true)} className="space-y-5 p-6">
+        <form onSubmit={handleSubmit} className="space-y-5 p-6">
           <div className="flex items-start gap-2.5 rounded-lg border border-[#2E5A88]/40 bg-[#2E5A88]/10 px-3.5 py-2.5 text-xs text-[#23476C]">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#2E5A88]" />
             <span>
@@ -434,18 +428,10 @@ export function LeadFormModal({ open, onClose, onSaved, categories, initialLead 
             </div>
           )}
 
-          {guard.confirming && (
-            <DiscardBar
-              label={isEdit ? 'DISCARD YOUR CHANGES?' : 'DISCARD THIS LEAD?'}
-              onKeep={guard.keepEditing}
-              onDiscard={guard.discard}
-            />
-          )}
-
           <div className="flex justify-end gap-3 border-t border-[#D7CFC0] pt-4">
             <button
               type="button"
-              onClick={guard.requestClose}
+              onClick={onClose}
               className="bureau-btn-secondary px-4 py-2 font-mono text-xs font-semibold uppercase"
             >
               Cancel

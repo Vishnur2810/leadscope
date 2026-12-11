@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Plus, Shield, Trash2 } from 'lucide-react';
 import { RoleBadge } from '../components/Badges';
-import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { Role, ServiceCategory, User } from '../types';
 
 export function AdminPage() {
-  const { user: me } = useAuth();
   const [users, setUsers] = useState<User[]>([]);
   const [categories, setCategories] = useState<ServiceCategory[]>([]);
   const [catName, setCatName] = useState('');
@@ -62,17 +60,6 @@ export function AdminPage() {
   };
 
   const handleDeleteCategory = async (id: string) => {
-    const cat = categories.find((c) => c.id === id);
-    const n = cat?.leadCount ?? 0;
-    if (
-      !window.confirm(
-        n > 0
-          ? `Delete "${cat?.name}"? It is tagged on ${n} lead${n === 1 ? '' : 's'}; those tags will be removed. This cannot be undone.`
-          : `Delete "${cat?.name}"? This cannot be undone.`
-      )
-    ) {
-      return;
-    }
     setError(null);
     try {
       await api.deleteCategory(id);
@@ -120,10 +107,8 @@ export function AdminPage() {
                 <div className="flex items-center gap-2">
                   <select
                     value={u.role}
-                    disabled={me?.id === u.id}
-                    title={me?.id === u.id ? 'You cannot change your own role' : undefined}
                     onChange={(e) => handleRoleChange(u.id, e.target.value as Role)}
-                    className="bureau-input px-2.5 py-1.5 font-mono text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                    className="bureau-input px-2.5 py-1.5 font-mono text-xs"
                   >
                     <option value="RESEARCHER">RESEARCHER</option>
                     <option value="REVIEWER">REVIEWER</option>
@@ -131,10 +116,8 @@ export function AdminPage() {
                   </select>
                   <button
                     type="button"
-                    disabled={me?.id === u.id}
-                    title={me?.id === u.id ? 'You cannot deactivate your own account' : undefined}
                     onClick={() => handleToggleActive(u)}
-                    className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                    className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase transition ${
                       u.isActive
                         ? 'border-[#A64B3A]/50 bg-[#A64B3A]/10 text-[#823628] hover:bg-[#A64B3A]/20'
                         : 'border-[#4B7465]/50 bg-[#4B7465]/12 text-[#35564A] hover:bg-[#4B7465]/20'

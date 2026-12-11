@@ -14,25 +14,6 @@ Business Lead Discovery & Enquiry Intelligence Platform for **BASIXERA TECH** (W
 - **7-Stage Pipeline & Structured Notes:** Tracks `New`, `Researching`, `Reviewed`, `Contacted`, `Follow-up Required`, `Converted`, and `Not Relevant`, paired with separated `suitabilityReason` and `verificationNeeded` research notes.
 - **Selective Reports & Exports:** Filter or check specific leads, preview summary metrics, and download RFC 4180 **CSV** or **PDFKit** executive summary reports.
 
-## Review Workflow
-
-1. A researcher adds a lead (it starts **Unverified**) and clicks **Submit for review** when the research is complete.
-2. A reviewer opens the lead, follows the source link shown beside the decision buttons, and either **marks it verified** or **flags an issue**. A flag requires a written reason.
-3. A flagged lead shows the reason and the reviewer's name at the top of the page. The researcher fixes the details and submits it again.
-4. After each decision the reviewer gets a **Review next lead** link, so the queue can be worked through without returning to the list.
-
-The dashboard's "Needs review" figure, its review table and the Leads page's "Needs review" filter all use the same query (unverified, pending review or needing correction).
-
-## Interface Design
-
-The client uses a "TVA archive" visual theme: a manila-dossier workspace with a smoked-walnut navigation rail, parchment panels, amber accents and monospace record labels. Styles live in `client/src/index.css` (`bureau-*` surfaces and buttons, `tva-*` motion that respects `prefers-reduced-motion`).
-
-- **Dashboard:** the Sacred Timeline shows all 7 pipeline stages with live counts; a verification queue and a case-dossier preview sit side by side; the service-need ledger (leads by category) and the chronology feed (recent research activity) cover the remaining dashboard requirements. All figures come from PostgreSQL.
-- **Review workflow in the UI:** reviewers commit, re-audit or flag a dossier (flags need a written reason); flagged dossiers show a correction banner with the reviewer's name and reason; researchers submit dossiers for review; after each decision a "Next dossier in queue" button continues the queue.
-- **Safety:** the lead form and CSV import ask before discarding typed work (Cancel, ×, or Escape); a row selection clears when filters change; admins cannot change their own role or deactivate themselves; deleting a service category and marking a lead Not Relevant ask for confirmation.
-
-A cleaner neutral redesign of the same app is kept on the `modern-design` branch.
-
 ## Ethical & Privacy Boundaries
 
 - Stores **only publicly listed business contact channels** (`info@` email, public business phone, official contact page URL, public company social URL).
@@ -73,14 +54,13 @@ leadscope/
 | `POST` | `/api/auth/login` | Public | Authenticate and issue JWT |
 | `POST` | `/api/auth/register` | Admin | Create a new user account |
 | `GET` | `/api/auth/me` | Authenticated | Current user profile |
-| `GET/PATCH` | `/api/users`, `/api/users/:id` | Admin | List users and manage roles/status (admins cannot demote or deactivate themselves) |
+| `GET/PATCH` | `/api/users`, `/api/users/:id` | Admin | List users and manage roles/status |
 | `GET/POST/PATCH/DELETE` | `/api/categories` | Auth / Admin | Read or manage service categories |
 | `GET` | `/api/leads` | Authenticated | Multi-facet search, filters & pagination |
 | `POST` | `/api/leads/check-duplicates` | Authenticated | Live duplicate check (active + archived) |
 | `POST` | `/api/leads/import` | Authenticated | Safe CSV import (`CSV_IMPORT` + `UNVERIFIED`) |
 | `GET/POST/PATCH` | `/api/leads/:id` | Auth / RBAC | Inspect, create, or update leads |
-| `PATCH` | `/api/leads/:id/verify` | Reviewer / Admin | Verify a lead, send it to review, or flag it (a flag requires a `comment` explaining what to correct) |
-| `POST` | `/api/leads/:id/submit-review` | Auth / RBAC | Submit an unverified or flagged lead for review (researchers: own leads only) |
+| `PATCH` | `/api/leads/:id/verify` | Reviewer / Admin | Verify or flag lead source accuracy |
 | `PATCH` | `/api/leads/:id/archive` | Auth / RBAC | Soft-archive or restore a lead |
 | `POST` | `/api/leads/:id/notes` | Authenticated | Add structured research note |
 | `GET` | `/api/dashboard` | Authenticated | Live KPIs, charts & recent activity |

@@ -27,18 +27,6 @@ const STAGE_SHORT: Record<string, string> = {
   NOT_RELEVANT: 'ARCHIVED',
 };
 
-const ACTIVITY_VERB: Record<string, string> = {
-  CREATED: 'logged',
-  IMPORTED: 'imported',
-  UPDATED: 'updated',
-  STATUS_CHANGED: 'moved',
-  VERIFIED: 'verified',
-  FLAGGED_CORRECTION: 'flagged',
-  NOTE_ADDED: 'annotated',
-  ARCHIVED: 'archived',
-  RESTORED: 'restored',
-};
-
 function computeCompleteness(lead: Lead): number {
   let score = 45;
   if (lead.websiteUrl) score += 12;
@@ -616,79 +604,6 @@ export function DashboardPage() {
               </div>
             )}
           </div>
-        </section>
-      </div>
-
-      {/* Assignment requirements: leads by service category + recent research activity */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* SERVICE CATEGORY LEDGER */}
-        <section className="bureau-panel animate-tva-fade-up p-4 lg:col-span-7">
-          <div className="flex items-center justify-between border-b border-[#D4C5AA] pb-2">
-            <p className="font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-[#1B1714]">
-              SERVICE NEED LEDGER // LEADS BY CATEGORY
-            </p>
-            <span className="font-mono text-[10px] uppercase text-[#84755E]">A lead can carry several</span>
-          </div>
-          <ul className="mt-3 space-y-2.5">
-            {[...data.byServiceCategory]
-              .sort((a, b) => b.count - a.count)
-              .map((cat) => {
-                const max = Math.max(...data.byServiceCategory.map((c) => c.count), 1);
-                return (
-                  <li key={cat.categoryId}>
-                    <Link
-                      to={`/leads?serviceCategoryId=${cat.categoryId}`}
-                      className="group grid grid-cols-[minmax(0,11rem)_1fr_2.5rem] items-center gap-3"
-                      title={`Show leads that need ${cat.name}`}
-                    >
-                      <span className="truncate text-xs font-semibold text-[#1B1714] group-hover:text-[#8C541A]">
-                        {cat.name}
-                      </span>
-                      <span className="h-3 overflow-hidden rounded-sm border border-[#C7B79A] bg-[#EFE6D5]">
-                        <span
-                          className="block h-full bg-[#B8732A] transition-[width] duration-500"
-                          style={{ width: `${(cat.count / max) * 100}%` }}
-                        />
-                      </span>
-                      <span className="text-right font-mono text-[11px] font-bold text-[#8C541A]">
-                        {cat.count}
-                      </span>
-                    </Link>
-                  </li>
-                );
-              })}
-          </ul>
-        </section>
-
-        {/* RECENT ACTIVITY CHRONOLOGY */}
-        <section className="bureau-console animate-tva-fade-up p-4 lg:col-span-5">
-          <p className="border-b border-[#3A3129] pb-2 font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-[#D89B56]">
-            CHRONOLOGY FEED // RECENT RESEARCH ACTIVITY
-          </p>
-          {data.recentActivity.length === 0 ? (
-            <p className="py-8 text-center font-mono text-[11px] uppercase text-[#84755E]">
-              No research activity logged yet.
-            </p>
-          ) : (
-            <ol className="mt-3 max-h-[260px] space-y-2.5 overflow-y-auto pr-1">
-              {data.recentActivity.slice(0, 8).map((log) => (
-                <li key={log.id} className="border-l-2 border-[#B8732A] pl-3">
-                  <p className="text-xs text-[#FBF5E9]">
-                    <span className="font-semibold">{log.actor.name}</span>{' '}
-                    <span className="text-[#A89E8E]">{ACTIVITY_VERB[log.action] ?? log.action.toLowerCase()}</span>{' '}
-                    {log.lead && (
-                      <Link to={`/leads/${log.lead.id}`} className="font-semibold text-[#D89B56] hover:underline">
-                        {log.lead.businessName}
-                      </Link>
-                    )}
-                  </p>
-                  <p className="mt-0.5 font-mono text-[10px] uppercase text-[#84755E]">
-                    {new Date(log.createdAt).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}
-                  </p>
-                </li>
-              ))}
-            </ol>
-          )}
         </section>
       </div>
     </div>

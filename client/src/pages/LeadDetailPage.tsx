@@ -15,7 +15,7 @@ import {
   Share2,
   ShieldAlert,
 } from 'lucide-react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import {
   ArchivedBadge,
   LeadStatusBadge,
@@ -48,13 +48,6 @@ export function LeadDetailPage() {
   const [verificationNeeded, setVerificationNeeded] = useState('');
   const [savingNote, setSavingNote] = useState(false);
 
-  // Review workflow: flag with a reason, submit for review, continue to the next lead
-  const navigate = useNavigate();
-  const [flagOpen, setFlagOpen] = useState(false);
-  const [flagReason, setFlagReason] = useState('');
-  const [reviewBusy, setReviewBusy] = useState(false);
-  const [nextLeadId, setNextLeadId] = useState<string | null>(null);
-
   const canReview = user?.role === 'REVIEWER' || user?.role === 'ADMIN';
   const canEdit =
     Boolean(lead) &&
@@ -62,10 +55,6 @@ export function LeadDetailPage() {
       (user?.role === 'RESEARCHER' &&
         lead!.createdById === user.id &&
         lead!.verificationStatus !== 'VERIFIED'));
-  const canSubmit =
-    Boolean(lead) &&
-    (lead!.verificationStatus === 'UNVERIFIED' || lead!.verificationStatus === 'NEEDS_CORRECTION') &&
-    (user?.role !== 'RESEARCHER' || lead!.createdById === user?.id);
   const canArchive =
     Boolean(lead) && (canReview || (user?.role === 'RESEARCHER' && lead!.createdById === user.id));
 
@@ -85,20 +74,11 @@ export function LeadDetailPage() {
   }, [id]);
 
   useEffect(() => {
-    setFlagOpen(false);
-    setFlagReason('');
-    setNextLeadId(null);
     fetchDetail();
   }, [fetchDetail]);
 
   const handleStatusChange = async (nextStatus: LeadStatus) => {
     if (!lead) return;
-    if (
-      nextStatus === 'NOT_RELEVANT' &&
-      !window.confirm(`Mark ${lead.businessName} as Not Relevant? It leaves the active pipeline. You can change the stage back later.`)
-    ) {
-      return;
-    }
     setError(null);
     setActionMessage(null);
     try {
@@ -110,53 +90,16 @@ export function LeadDetailPage() {
     }
   };
 
-  /** The next lead still waiting for review, so a reviewer can keep going. */
-  const findNextInQueue = async (currentId: string) => {
-    try {
-      const res = await api.getLeads({ pendingReview: true, limit: 10 });
-      setNextLeadId(res.items.find((l) => l.id !== currentId)?.id ?? null);
-    } catch {
-      setNextLeadId(null);
-    }
-  };
-
-  const handleVerify = async (verificationStatus: Exclude<VerificationStatus, 'UNVERIFIED'>, comment?: string) => {
+  const handleVerify = async (verificationStatus: Exclude<VerificationStatus, 'UNVERIFIED'>) => {
     if (!lead) return;
     setError(null);
     setActionMessage(null);
-    setReviewBusy(true);
     try {
-      await api.verifyLead(lead.id, { verificationStatus, ...(comment ? { comment } : {}) });
-      setActionMessage(
-        verificationStatus === 'NEEDS_CORRECTION'
-          ? 'Flag filed. The researcher sees your reason at the top of this dossier.'
-          : verificationStatus === 'VERIFIED'
-          ? 'Verification stamp committed.'
-          : 'Dossier returned to the review queue.'
-      );
-      setFlagOpen(false);
-      setFlagReason('');
-      await Promise.all([fetchDetail(), findNextInQueue(lead.id)]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Verification update failed.');
-    } finally {
-      setReviewBusy(false);
-    }
-  };
-
-  const handleSubmitForReview = async () => {
-    if (!lead) return;
-    setError(null);
-    setActionMessage(null);
-    setReviewBusy(true);
-    try {
-      await api.submitForReview(lead.id);
-      setActionMessage('Submitted for review. A reviewer will check the source next.');
+      await api.verifyLead(lead.id, { verificationStatus });
+      setActionMessage(`Verification stamp updated to ${verificationStatus}.`);
       await fetchDetail();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not submit for review.');
-    } finally {
-      setReviewBusy(false);
+      setError(err instanceof Error ? err.message : 'Verification update failed.');
     }
   };
 
@@ -263,48 +206,10 @@ export function LeadDetailPage() {
         </div>
       )}
       {actionMessage && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#5B6D49] bg-[#5B6D49]/12 px-4 py-3 font-mono text-xs text-[#3F4D32]"
-        >
-          <span>{actionMessage}</span>
-          {canReview && nextLeadId && (
-            <button
-              type="button"
-              onClick={() => {
-                setActionMessage(null);
-                setNextLeadId(null);
-                navigate(`/leads/${nextLeadId}`);
-              }}
-              className="bureau-btn-primary px-3 py-1.5 text-[11px] font-bold uppercase"
-            >
-              [ Next Dossier In Queue ]
-            </button>
-          )}
+        <div className="rounded-lg border border-[#5B6D49] bg-[#5B6D49]/12 px-4 py-3 font-mono text-xs text-[#3F4D32]">
+          {actionMessage}
         </div>
       )}
-
-      {lead.verificationStatus === 'NEEDS_CORRECTION' && (() => {
-        const flag = lead.activityLogs?.find((l) => l.action === 'FLAGGED_CORRECTION');
-        const reason = flag?.details && typeof flag.details.comment === 'string' ? flag.details.comment : null;
-        return (
-          <section role="alert" className="flex flex-wrap items-start gap-3 rounded-lg border-2 border-[#A64B3A] bg-[#A64B3A]/10 px-4 py-3">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[#A64B3A]" />
-            <div className="min-w-0 flex-1">
-              <p className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#823628]">
-                CORRECTION REQUIRED{flag ? ` // FLAGGED BY ${flag.actor.name.toUpperCase()}` : ''}
-              </p>
-              <p className="mt-1 text-sm text-[#1B1714]">{reason ?? 'No reason was recorded.'}</p>
-              <p className="mt-1 font-mono text-[10px] text-[#5C4E3E]">Fix the details, then submit the dossier for review again.</p>
-            </div>
-            {canSubmit && (
-              <button type="button" onClick={handleSubmitForReview} disabled={reviewBusy} className="bureau-btn-primary px-3 py-2 font-mono text-[11px] font-bold uppercase disabled:opacity-50">
-                [ Submit For Review ]
-              </button>
-            )}
-          </section>
-        );
-      })()}
 
       {/* Loki TVA Manila File Folder Layout */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -652,8 +557,7 @@ export function LeadDetailPage() {
                 <button
                   type="button"
                   onClick={() => handleVerify('VERIFIED')}
-                  disabled={reviewBusy || lead.verificationStatus === 'VERIFIED'}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3F4D32] bg-[#5B6D49] px-3 py-2 font-mono text-xs font-bold uppercase text-[#FBF5E9] transition hover:bg-[#4C5C3D] disabled:cursor-not-allowed disabled:opacity-50"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[#3F4D32] bg-[#5B6D49] px-3 py-2 font-mono text-xs font-bold uppercase text-[#FBF5E9] transition hover:bg-[#4C5C3D]"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   [ Commit Verified ]
@@ -662,77 +566,24 @@ export function LeadDetailPage() {
                   <button
                     type="button"
                     onClick={() => handleVerify('PENDING_REVIEW')}
-                    disabled={reviewBusy || lead.verificationStatus === 'PENDING_REVIEW'}
-                    className="rounded-lg border border-[#B8732A] bg-[#B8732A]/12 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase text-[#8C541A] hover:bg-[#B8732A]/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    className="rounded-lg border border-[#B8732A] bg-[#B8732A]/12 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase text-[#8C541A] hover:bg-[#B8732A]/20"
                   >
                     [ Re-Audit ]
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFlagOpen((v) => !v)}
-                    disabled={reviewBusy || lead.verificationStatus === 'NEEDS_CORRECTION'}
-                    aria-expanded={flagOpen}
-                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase text-[#823628] hover:bg-[#A64B3A]/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={() => handleVerify('NEEDS_CORRECTION')}
+                    className="inline-flex items-center justify-center gap-1 rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase text-[#823628] hover:bg-[#A64B3A]/20"
                   >
                     <ShieldAlert className="h-3.5 w-3.5" />
                     [ Flag ]
                   </button>
                 </div>
-                {flagOpen && (
-                  <form
-                    className="space-y-2 rounded-lg border border-[#A64B3A]/50 bg-[#A64B3A]/8 p-3"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      handleVerify('NEEDS_CORRECTION', flagReason.trim());
-                    }}
-                  >
-                    <label htmlFor="flag-reason" className="block font-mono text-[10px] font-bold uppercase tracking-wider text-[#823628]">
-                      What needs correcting? *
-                    </label>
-                    <textarea
-                      id="flag-reason"
-                      required
-                      minLength={5}
-                      rows={3}
-                      autoFocus
-                      value={flagReason}
-                      onChange={(e) => setFlagReason(e.target.value)}
-                      placeholder="e.g. Source link is a dead page; phone number does not match the website"
-                      className="bureau-input w-full p-2.5 text-xs"
-                    />
-                    <div className="flex justify-end gap-2">
-                      <button type="button" onClick={() => { setFlagOpen(false); setFlagReason(''); }} className="bureau-btn-secondary px-3 py-1.5 font-mono text-[11px] font-semibold uppercase">
-                        Cancel
-                      </button>
-                      <button
-                        type="submit"
-                        disabled={reviewBusy || flagReason.trim().length < 5}
-                        className="rounded-lg border border-[#823628] bg-[#A64B3A] px-3 py-1.5 font-mono text-[11px] font-bold uppercase text-[#FBF5E9] hover:bg-[#8E3E2F] disabled:opacity-50"
-                      >
-                        [ File Flag ]
-                      </button>
-                    </div>
-                  </form>
-                )}
               </div>
             ) : (
-              <div className="mt-3 space-y-3">
-                <p className="font-mono text-[10px] text-[#5C4E3E]">
-                  {lead.verificationStatus === 'PENDING_REVIEW'
-                    ? 'Awaiting a Reviewer to check the source.'
-                    : 'Only Reviewer or Admin roles can mark leads Verified.'}
-                </p>
-                {canSubmit && lead.verificationStatus === 'UNVERIFIED' && (
-                  <button
-                    type="button"
-                    onClick={handleSubmitForReview}
-                    disabled={reviewBusy}
-                    className="bureau-btn-primary w-full px-3 py-2 font-mono text-xs font-bold uppercase disabled:opacity-50"
-                  >
-                    [ Submit For Review ]
-                  </button>
-                )}
-              </div>
+              <p className="mt-3 font-mono text-[10px] text-[#5C4E3E]">
+                Only Reviewer or Admin roles can mark leads Verified.
+              </p>
             )}
           </section>
 
@@ -785,14 +636,7 @@ export function LeadDetailPage() {
             <ul className="mt-3 space-y-2.5 text-xs">
               {lead.activityLogs?.map((log) => (
                 <li key={log.id} className="border-l-2 border-[#B8732A] pl-3">
-                  <p className="font-mono text-[11px] font-semibold text-[#1B1714]">
-                    {log.action === 'UPDATED' && typeof log.details?.summary === 'string'
-                      ? String(log.details.summary).toUpperCase()
-                      : log.action.replace(/_/g, ' ')}
-                  </p>
-                  {log.action === 'FLAGGED_CORRECTION' && typeof log.details?.comment === 'string' && (
-                    <p className="text-xs text-[#823628]">“{log.details.comment}”</p>
-                  )}
+                  <p className="font-mono text-[11px] font-semibold text-[#1B1714]">{log.action}</p>
                   <p className="font-mono text-[10px] text-[#5C4E3E]">
                     {log.actor.name} / {new Date(log.createdAt).toLocaleString()}
                   </p>

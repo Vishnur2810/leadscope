@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { CheckCircle2, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { api } from '../services/api';
 import { CsvImportResult } from '../types';
-import { DiscardBar, useDiscardGuard } from './DiscardGuard';
 
 interface Props {
   open: boolean;
@@ -20,8 +19,6 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<CsvImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-
-  const guard = useDiscardGuard(open, Boolean(csvText.trim()) && !result && !submitting, onClose);
 
   if (!open) return null;
 
@@ -70,8 +67,7 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
           </div>
           <button
             type="button"
-            onClick={guard.requestClose}
-            aria-label="Close"
+            onClick={onClose}
             className="rounded-lg border border-[#4A3F35] p-1.5 text-[#D7CFC0] hover:border-[#B8732A] hover:text-white"
           >
             <X className="h-5 w-5" />
@@ -159,14 +155,10 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
             </div>
           )}
 
-          {guard.confirming && (
-            <DiscardBar label="DISCARD THESE ROWS?" onKeep={guard.keepEditing} onDiscard={guard.discard} />
-          )}
-
           <div className="flex justify-end gap-3 border-t border-[#D7CFC0] pt-4">
             <button
               type="button"
-              onClick={guard.requestClose}
+              onClick={onClose}
               className="bureau-btn-secondary px-4 py-2 font-mono text-xs font-semibold uppercase"
             >
               Close

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import {
   Archive,
   ExternalLink,
@@ -65,7 +65,6 @@ export function LeadsPage() {
   };
 
   const resetFilters = () => {
-    setSearchInput('');
     setSearchParams({});
   };
 
@@ -118,31 +117,6 @@ export function LeadsPage() {
   useEffect(() => {
     fetchLeads();
   }, [fetchLeads]);
-
-  // Clear the selection when filters change, so an export never includes hidden rows
-  const filterKey = [q, industry, location, serviceCategoryId, status, verificationStatus, archived, pendingReview, fromDate, toDate].join('|');
-  const lastFilterKey = useRef(filterKey);
-  useEffect(() => {
-    if (lastFilterKey.current !== filterKey) {
-      lastFilterKey.current = filterKey;
-      setSelectedIds([]);
-    }
-  }, [filterKey]);
-
-  // Search waits until typing pauses instead of querying on every keystroke
-  const [searchInput, setSearchInput] = useState(q);
-  const firstSearch = useRef(true);
-  useEffect(() => {
-    if (firstSearch.current) {
-      firstSearch.current = false;
-      return;
-    }
-    const t = setTimeout(() => {
-      if (searchInput.trim() !== q) updateFilter('q', searchInput.trim());
-    }, 300);
-    return () => clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchInput]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) =>
@@ -247,8 +221,8 @@ export function LeadsPage() {
           <div className="relative">
             <Search className="absolute left-3 top-2.5 h-4 w-4 text-[#847A68]" />
             <input
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
+              value={q}
+              onChange={(e) => updateFilter('q', e.target.value)}
               placeholder="Search name, website, source..."
               className="bureau-input w-full py-2 pl-9 pr-3 font-mono text-xs"
             />
@@ -450,7 +424,7 @@ export function LeadsPage() {
                     <td className="px-4 py-3.5 align-top">
                       <p className="font-medium text-[#1B1714]">{lead.sourceName}</p>
                       <p className="font-mono text-[11px] text-[#6B6254]">
-                        {lead.researchDate.slice(0, 10)} / {lead._count?.researchNotes ?? 0} {(lead._count?.researchNotes ?? 0) === 1 ? 'note' : 'notes'}
+                        {lead.researchDate.slice(0, 10)} / {lead._count?.researchNotes ?? 0} notes
                       </p>
                     </td>
                     <td className="px-4 py-3.5 text-right align-top">

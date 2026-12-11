@@ -119,10 +119,7 @@ const verifyLeadSchema = z.object({
     VerificationStatus.PENDING_REVIEW,
   ]),
   comment: z.string().trim().optional(),
-}).refine(
-  (v) => v.verificationStatus !== VerificationStatus.NEEDS_CORRECTION || (v.comment ?? '').length >= 5,
-  { message: 'Say what needs correcting (at least 5 characters).', path: ['comment'] }
-);
+});
 
 const noteSchema = z.object({
   suitabilityReason: z.string().trim().min(5, 'Suitability reason is required'),
@@ -671,14 +668,9 @@ router.patch(
           action:
             verificationStatus === VerificationStatus.VERIFIED
               ? ActivityAction.VERIFIED
-              : verificationStatus === VerificationStatus.NEEDS_CORRECTION
-              ? ActivityAction.FLAGGED_CORRECTION
-              : ActivityAction.UPDATED,
+              : ActivityAction.FLAGGED_CORRECTION,
           details: {
             verificationStatus,
-            ...(verificationStatus === VerificationStatus.PENDING_REVIEW
-              ? { summary: 'Sent for review' }
-              : {}),
             ...(comment ? { comment } : {}),
           },
         },
@@ -690,51 +682,6 @@ router.patch(
     }
   }
 );
-
-/**
- * Hand a lead to reviewers. Any signed-in user may do this; researchers only
- * for leads they created. Works from Unverified or Needs correction.
- */
-router.post('/leads/:id/submit-review', async (req, res, next) => {
-  try {
-    const existing = await prisma.lead.findUnique({ where: { id: String(req.params.id) } });
-    if (!existing) {
-      throw new AppError(404, 'Lead not found.', 'NOT_FOUND');
-    }
-    if (req.user!.role === Role.RESEARCHER && existing.createdById !== req.user!.id) {
-      throw new AppError(403, 'Researchers can only submit leads they added.', 'FORBIDDEN_SUBMIT');
-    }
-    if (
-      existing.verificationStatus !== VerificationStatus.UNVERIFIED &&
-      existing.verificationStatus !== VerificationStatus.NEEDS_CORRECTION
-    ) {
-      throw new AppError(
-        409,
-        'Only unverified leads or leads that need correction can be submitted for review.',
-        'INVALID_REVIEW_STATE'
-      );
-    }
-
-    const updated = await prisma.lead.update({
-      where: { id: existing.id },
-      data: { verificationStatus: VerificationStatus.PENDING_REVIEW },
-      include: leadInclude,
-    });
-
-    await prisma.leadActivityLog.create({
-      data: {
-        leadId: existing.id,
-        actorId: req.user!.id,
-        action: ActivityAction.UPDATED,
-        details: { summary: 'Submitted for review', verificationStatus: VerificationStatus.PENDING_REVIEW },
-      },
-    });
-
-    res.json({ lead: updated });
-  } catch (err) {
-    next(err);
-  }
-});
 
 router.patch('/leads/:id/archive', async (req, res, next) => {
   try {
