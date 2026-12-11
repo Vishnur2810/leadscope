@@ -143,6 +143,14 @@ router.get('/users', authenticate, requireRole(Role.ADMIN), async (_req, res, ne
 router.patch('/users/:id', authenticate, requireRole(Role.ADMIN), async (req, res, next) => {
   try {
     const parsed = updateUserSchema.parse(req.body);
+    if (String(req.params.id) === req.user!.id) {
+      if (parsed.isActive === false) {
+        throw new AppError(400, "You can't deactivate your own account.", 'SELF_DEACTIVATE');
+      }
+      if (parsed.role !== undefined && parsed.role !== Role.ADMIN) {
+        throw new AppError(400, "You can't remove your own admin access.", 'SELF_DEMOTE');
+      }
+    }
     const updated = await prisma.user.update({
       where: { id: String(req.params.id) },
       data: parsed,

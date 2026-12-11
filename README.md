@@ -14,6 +14,27 @@ Business Lead Discovery & Enquiry Intelligence Platform for **BASIXERA TECH** (W
 - **7-Stage Pipeline & Structured Notes:** Tracks `New`, `Researching`, `Reviewed`, `Contacted`, `Follow-up Required`, `Converted`, and `Not Relevant`, paired with separated `suitabilityReason` and `verificationNeeded` research notes.
 - **Selective Reports & Exports:** Filter or check specific leads, preview summary metrics, and download RFC 4180 **CSV** or **PDFKit** executive summary reports.
 
+## Review Workflow
+
+1. A researcher adds a lead (it starts **Unverified**) and clicks **Submit for review** when the research is complete.
+2. A reviewer opens the lead, follows the source link shown beside the decision buttons, and either **marks it verified** or **flags an issue**. A flag requires a written reason.
+3. A flagged lead shows the reason and the reviewer's name at the top of the page. The researcher fixes the details and submits it again.
+4. After each decision the reviewer gets a **Review next lead** link, so the queue can be worked through without returning to the list.
+
+The dashboard's "Needs review" figure, its review table and the Leads page's "Needs review" filter all use the same query (unverified, pending review or needing correction).
+
+## Interface Design
+
+The client uses a small design system defined once in `client/tailwind.config.js` and `client/src/index.css`, so every page shares the same tokens and components.
+
+- **Typeface:** IBM Plex Sans, with tabular numbers so counts and dates line up. Five text sizes (12, 13, 14, 16, 24 px).
+- **Colour:** navy sidebar (`#0F1B2D`), light neutral canvas, white panels, and one teal accent (`#0B6E69`) for primary actions. Stage colours appear only in the dashboard pipeline bar, the lead stage stepper and as a small dot beside each stage name, so tables stay calm. All text passes WCAG AA contrast.
+- **Signature:** every lead's source is written the same way everywhere (`SourceCite`): an arrow, the source name and the research date, linking to the source.
+- **Shared components:** `PageHeader` and `LogoMark` (`components/Layout.tsx`), `Dialog` and `FieldGroup` (`components/Dialog.tsx`), and `.panel`, `.btn-*`, `.input` and `.table` classes.
+- **Dashboard:** KPI strip, pipeline distribution bar (click a stage to filter leads), leads-by-service-need chart (Recharts), recent research activity and a "Needs review" table, all calculated from PostgreSQL.
+- **Safety:** forms ask before discarding typed work (Escape, ×, or a click outside), a row selection clears when filters change, and Leads filters carry over to Reports through "Export these".
+- **Accessibility and phones:** labelled fields, visible keyboard focus, dialogs that keep Tab inside and return focus, `prefers-reduced-motion` respected, lead cards and a collapsible filter panel on phones, no sideways scrolling down to 375 px.
+
 ## Ethical & Privacy Boundaries
 
 - Stores **only publicly listed business contact channels** (`info@` email, public business phone, official contact page URL, public company social URL).
@@ -54,13 +75,14 @@ leadscope/
 | `POST` | `/api/auth/login` | Public | Authenticate and issue JWT |
 | `POST` | `/api/auth/register` | Admin | Create a new user account |
 | `GET` | `/api/auth/me` | Authenticated | Current user profile |
-| `GET/PATCH` | `/api/users`, `/api/users/:id` | Admin | List users and manage roles/status |
+| `GET/PATCH` | `/api/users`, `/api/users/:id` | Admin | List users and manage roles/status (admins cannot demote or deactivate themselves) |
 | `GET/POST/PATCH/DELETE` | `/api/categories` | Auth / Admin | Read or manage service categories |
 | `GET` | `/api/leads` | Authenticated | Multi-facet search, filters & pagination |
 | `POST` | `/api/leads/check-duplicates` | Authenticated | Live duplicate check (active + archived) |
 | `POST` | `/api/leads/import` | Authenticated | Safe CSV import (`CSV_IMPORT` + `UNVERIFIED`) |
 | `GET/POST/PATCH` | `/api/leads/:id` | Auth / RBAC | Inspect, create, or update leads |
-| `PATCH` | `/api/leads/:id/verify` | Reviewer / Admin | Verify or flag lead source accuracy |
+| `PATCH` | `/api/leads/:id/verify` | Reviewer / Admin | Verify a lead, send it to review, or flag it (a flag requires a `comment` explaining what to correct) |
+| `POST` | `/api/leads/:id/submit-review` | Auth / RBAC | Submit an unverified or flagged lead for review (researchers: own leads only) |
 | `PATCH` | `/api/leads/:id/archive` | Auth / RBAC | Soft-archive or restore a lead |
 | `POST` | `/api/leads/:id/notes` | Authenticated | Add structured research note |
 | `GET` | `/api/dashboard` | Authenticated | Live KPIs, charts & recent activity |
