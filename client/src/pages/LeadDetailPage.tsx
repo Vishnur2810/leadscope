@@ -492,7 +492,7 @@ export function LeadDetailPage() {
                     <div className="flex justify-end gap-2">
                       <button type="button" onClick={() => { setFlagOpen(false); setFlagReason(''); }} className="btn-ghost">Cancel</button>
                       <button type="submit" disabled={reviewBusy || flagReason.trim().length < 5} className="btn bg-bad text-white hover:bg-bad/90">
-                        Flag issue
+                        Send flag
                       </button>
                     </div>
                   </form>
@@ -514,7 +514,12 @@ export function LeadDetailPage() {
             )}
 
             {reviewMessage && (
-              <div role="status" className="mt-3 rounded-lg border border-ok/30 bg-ok-soft px-3 py-2 text-[13px] text-ok">
+              <div
+                role="status"
+                className={`mt-3 rounded-lg border px-3 py-2 text-[13px] ${
+                  lead.verificationStatus === 'NEEDS_CORRECTION' ? 'border-line bg-paper text-fg' : 'border-ok/30 bg-ok-soft text-ok'
+                }`}
+              >
                 <p>{reviewMessage}</p>
                 {canReview &&
                   (nextLeadId ? (

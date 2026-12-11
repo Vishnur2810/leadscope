@@ -23,7 +23,8 @@ export function Dialog({
   description?: ReactNode;
   onClose: () => void;
   children: ReactNode;
-  footer?: ReactNode;
+  /** Pass a function to get the guarded close, so a Cancel button asks before discarding too. */
+  footer?: ReactNode | ((requestClose: () => void) => ReactNode);
   width?: string;
   dirty?: boolean;
   discardLabel?: string;
@@ -125,7 +126,11 @@ export function Dialog({
             </div>
           </div>
         ) : (
-          footer && <div className="flex justify-end gap-2 border-t border-line bg-paper/60 px-6 py-3">{footer}</div>
+          footer && (
+            <div className="flex justify-end gap-2 border-t border-line bg-paper/60 px-6 py-3">
+              {typeof footer === 'function' ? footer(requestClose) : footer}
+            </div>
+          )
         )}
       </div>
     </div>

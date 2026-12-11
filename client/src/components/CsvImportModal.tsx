@@ -24,6 +24,17 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
 
   if (!open) return null;
 
+  /** A ready-to-fill CSV with the expected headers and one example row. */
+  const downloadTemplate = () => {
+    const blob = new Blob([`${SAMPLE_CSV.split('\n').slice(0, 2).join('\n')}\n`], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'leadscope-import-template.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -60,14 +71,14 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
       onClose={onClose}
       dirty={Boolean(csvText.trim()) && !result}
       discardLabel="Discard these rows?"
-      footer={
+      footer={(requestClose) => (
         <>
-          <button type="button" onClick={onClose} className="btn-secondary">{result ? 'Done' : 'Cancel'}</button>
+          <button type="button" onClick={requestClose} className="btn-secondary">{result ? 'Done' : 'Cancel'}</button>
           <button type="submit" form="csv-form" disabled={submitting || !csvText.trim()} className="btn-primary">
             {submitting ? 'Importing…' : 'Import leads'}
           </button>
         </>
-      }
+      )}
     >
       <form id="csv-form" onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -77,9 +88,14 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
             <input type="file" accept=".csv,text/csv" onChange={handleFileChange} className="sr-only" />
           </label>
           {fileName && <span className="min-w-0 flex-1 truncate text-[13px] text-fg-muted">{fileName}</span>}
-          <button type="button" onClick={() => { setCsvText(SAMPLE_CSV); setFileName(null); setResult(null); }} className="text-[13px] font-medium text-brand hover:underline">
-            Use example rows
-          </button>
+          <div className="flex items-center gap-4">
+            <button type="button" onClick={downloadTemplate} className="text-[13px] font-medium text-brand hover:underline">
+              Download template
+            </button>
+            <button type="button" onClick={() => { setCsvText(SAMPLE_CSV); setFileName(null); setResult(null); }} className="text-[13px] font-medium text-brand hover:underline">
+              Use example rows
+            </button>
+          </div>
         </div>
 
         <div>

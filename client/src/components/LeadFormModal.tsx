@@ -205,14 +205,14 @@ export function LeadFormModal({ open, onClose, onSaved, categories, initialLead 
       width="max-w-3xl"
       dirty={dirty && !submitting}
       discardLabel={isEdit ? 'Discard your changes?' : 'Discard this lead?'}
-      footer={
+      footer={(requestClose) => (
         <>
-          <button type="button" onClick={onClose} className="btn-secondary">Cancel</button>
+          <button type="button" onClick={requestClose} className="btn-secondary">Cancel</button>
           <button type="submit" form="lead-form" disabled={submitting} className="btn-primary">
             {submitting ? 'Saving…' : isEdit ? 'Save changes' : 'Add lead'}
           </button>
         </>
-      }
+      )}
     >
       <form id="lead-form" onSubmit={handleSubmit} onChange={() => setDirty(true)}>
         {(duplicates.length > 0 || error) && (

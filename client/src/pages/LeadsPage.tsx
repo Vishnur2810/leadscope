@@ -224,10 +224,12 @@ export function LeadsPage() {
                 Clear filters ({activeFilterCount})
               </button>
             )}
-            <Link to={exportHref} className="btn-ghost ml-auto" title="Open these leads in Reports to download a CSV or PDF">
-              <FileText className="h-4 w-4" />
-              Export these
-            </Link>
+            {selectedIds.length === 0 && (
+              <Link to={exportHref} className="btn-ghost ml-auto">
+                <FileText className="h-4 w-4" />
+                Export all {total} matching
+              </Link>
+            )}
           </div>
 
           <div id="lead-filters" className={`${filtersOpen ? 'grid' : 'hidden'} grid-cols-1 gap-2 sm:grid-cols-2 md:grid md:grid-cols-4`}>
