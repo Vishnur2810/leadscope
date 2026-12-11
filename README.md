@@ -25,15 +25,13 @@ The dashboard's "Needs review" figure, its review table and the Leads page's "Ne
 
 ## Interface Design
 
-The client uses a small design system defined once in `client/tailwind.config.js` and `client/src/index.css`, so every page shares the same tokens and components.
+The client uses a "TVA archive" visual theme: a manila-dossier workspace with a smoked-walnut navigation rail, parchment panels, amber accents and monospace record labels. Styles live in `client/src/index.css` (`bureau-*` surfaces and buttons, `tva-*` motion that respects `prefers-reduced-motion`).
 
-- **Typeface:** IBM Plex Sans, with tabular numbers so counts and dates line up. Five text sizes (12, 13, 14, 16, 24 px).
-- **Colour:** navy sidebar (`#0F1B2D`), light neutral canvas, white panels, and one teal accent (`#0B6E69`) for primary actions. Stage colours appear only in the dashboard pipeline bar, the lead stage stepper and as a small dot beside each stage name, so tables stay calm. All text passes WCAG AA contrast.
-- **Signature:** every lead's source is written the same way everywhere (`SourceCite`): an arrow, the source name and the research date, linking to the source.
-- **Shared components:** `PageHeader` and `LogoMark` (`components/Layout.tsx`), `Dialog` and `FieldGroup` (`components/Dialog.tsx`), and `.panel`, `.btn-*`, `.input` and `.table` classes.
-- **Dashboard:** KPI strip, pipeline distribution bar (click a stage to filter leads), leads-by-service-need chart (Recharts), recent research activity and a "Needs review" table, all calculated from PostgreSQL.
-- **Safety:** forms ask before discarding typed work (Escape, ×, or a click outside), a row selection clears when filters change, and Leads filters carry over to Reports through "Export these".
-- **Accessibility and phones:** labelled fields, visible keyboard focus, dialogs that keep Tab inside and return focus, `prefers-reduced-motion` respected, lead cards and a collapsible filter panel on phones, no sideways scrolling down to 375 px.
+- **Dashboard:** the Sacred Timeline shows all 7 pipeline stages with live counts; a verification queue and a case-dossier preview sit side by side; the service-need ledger (leads by category) and the chronology feed (recent research activity) cover the remaining dashboard requirements. All figures come from PostgreSQL.
+- **Review workflow in the UI:** reviewers commit, re-audit or flag a dossier (flags need a written reason); flagged dossiers show a correction banner with the reviewer's name and reason; researchers submit dossiers for review; after each decision a "Next dossier in queue" button continues the queue.
+- **Safety:** the lead form and CSV import ask before discarding typed work (Cancel, ×, or Escape); a row selection clears when filters change; admins cannot change their own role or deactivate themselves; deleting a service category and marking a lead Not Relevant ask for confirmation.
+
+A cleaner neutral redesign of the same app is kept on the `modern-design` branch.
 
 ## Ethical & Privacy Boundaries
 

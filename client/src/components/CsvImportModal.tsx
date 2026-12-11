@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
-import { Upload } from 'lucide-react';
+import { CheckCircle2, FileSpreadsheet, Upload, X } from 'lucide-react';
 import { api } from '../services/api';
 import { CsvImportResult } from '../types';
-import { Dialog } from './Dialog';
+import { DiscardBar, useDiscardGuard } from './DiscardGuard';
 
 interface Props {
   open: boolean;
@@ -20,26 +20,15 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [result, setResult] = useState<CsvImportResult | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [fileName, setFileName] = useState<string | null>(null);
+
+  const guard = useDiscardGuard(open, Boolean(csvText.trim()) && !result && !submitting, onClose);
 
   if (!open) return null;
-
-  /** A ready-to-fill CSV with the expected headers and one example row. */
-  const downloadTemplate = () => {
-    const blob = new Blob([`${SAMPLE_CSV.split('\n').slice(0, 2).join('\n')}\n`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'leadscope-import-template.csv';
-    a.click();
-    URL.revokeObjectURL(url);
-  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     const text = await file.text();
-    setFileName(file.name);
     setCsvText(text);
     setResult(null);
     setError(null);
@@ -48,7 +37,7 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!csvText.trim()) {
-      setError('Choose a CSV file or paste CSV rows first.');
+      setError('Upload a CSV file or paste CSV rows first.');
       return;
     }
     setSubmitting(true);
@@ -56,92 +45,142 @@ export function CsvImportModal({ open, onClose, onImported }: Props) {
     try {
       const res = await api.importCsv(csvText, skipDuplicates);
       setResult(res);
-      if (res.summary.createdCount > 0) onImported();
+      if (res.summary.createdCount > 0) {
+        onImported();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Import failed. Check the file and try again.');
+      setError(err instanceof Error ? err.message : 'CSV import failed.');
     } finally {
       setSubmitting(false);
     }
   };
 
   return (
-    <Dialog
-      title="Import leads from CSV"
-      description="Imported leads start as unverified and keep the source from each row"
-      onClose={onClose}
-      dirty={Boolean(csvText.trim()) && !result}
-      discardLabel="Discard these rows?"
-      footer={(requestClose) => (
-        <>
-          <button type="button" onClick={requestClose} className="btn-secondary">{result ? 'Done' : 'Cancel'}</button>
-          <button type="submit" form="csv-form" disabled={submitting || !csvText.trim()} className="btn-primary">
-            {submitting ? 'Importing…' : 'Import leads'}
-          </button>
-        </>
-      )}
-    >
-      <form id="csv-form" onSubmit={handleSubmit} className="space-y-4 px-6 py-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label className="btn-secondary cursor-pointer">
-            <Upload className="h-4 w-4" />
-            Choose CSV file
-            <input type="file" accept=".csv,text/csv" onChange={handleFileChange} className="sr-only" />
-          </label>
-          {fileName && <span className="min-w-0 flex-1 truncate text-[13px] text-fg-muted">{fileName}</span>}
-          <div className="flex items-center gap-4">
-            <button type="button" onClick={downloadTemplate} className="text-[13px] font-medium text-brand hover:underline">
-              Download template
-            </button>
-            <button type="button" onClick={() => { setCsvText(SAMPLE_CSV); setFileName(null); setResult(null); }} className="text-[13px] font-medium text-brand hover:underline">
-              Use example rows
-            </button>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#1B1714]/70 p-4 backdrop-blur-sm">
+      <div className="bureau-panel max-h-[90vh] w-full max-w-2xl overflow-y-auto">
+        <div className="flex items-center justify-between border-b border-[#3A3129] bg-[#1B1714] px-6 py-4 text-[#FAF6EE]">
+          <div className="flex items-center gap-2.5">
+            <FileSpreadsheet className="h-5 w-5 text-[#D89B56]" />
+            <div>
+              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#D89B56]">
+                BATCH INGESTION
+              </p>
+              <h2 className="font-display text-lg font-bold">Safe CSV Import</h2>
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={guard.requestClose}
+            aria-label="Close"
+            className="rounded-lg border border-[#4A3F35] p-1.5 text-[#D7CFC0] hover:border-[#B8732A] hover:text-white"
+          >
+            <X className="h-5 w-5" />
+          </button>
         </div>
 
-        <div>
-          <label htmlFor="csv" className="field-label">Or paste rows</label>
+        <form onSubmit={handleSubmit} className="space-y-4 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label className="bureau-btn-secondary inline-flex cursor-pointer items-center gap-2 px-3.5 py-2 font-mono text-xs font-semibold uppercase">
+              <Upload className="h-4 w-4 text-[#2E5A88]" />
+              Load .CSV File
+              <input type="file" accept=".csv,text/csv" onChange={handleFileChange} className="hidden" />
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setCsvText(SAMPLE_CSV);
+                setResult(null);
+              }}
+              className="font-mono text-xs font-semibold uppercase text-[#2E5A88] hover:underline"
+            >
+              Load Sample Template
+            </button>
+          </div>
+
           <textarea
-            id="csv"
             rows={7}
             value={csvText}
             onChange={(e) => setCsvText(e.target.value)}
-            placeholder="businessName,industry,location,sourceName,sourceUrl,researchDate"
-            className="input font-mono text-[12px]"
+            placeholder="Required headers: businessName, industry, location, sourceName, sourceUrl, researchDate"
+            className="bureau-input w-full p-3 font-mono text-xs"
           />
-          <p className="field-hint">Required columns: businessName, industry, location, sourceName, sourceUrl, researchDate</p>
-        </div>
 
-        <label className="flex cursor-pointer items-center gap-2 text-[14px]">
-          <input type="checkbox" checked={skipDuplicates} onChange={(e) => setSkipDuplicates(e.target.checked)} className="h-4 w-4 accent-brand" />
-          Skip rows that match a lead you already have (including archived)
-        </label>
+          <label className="flex cursor-pointer items-center gap-2 font-mono text-xs font-medium text-[#4A4338]">
+            <input
+              type="checkbox"
+              checked={skipDuplicates}
+              onChange={(e) => setSkipDuplicates(e.target.checked)}
+              className="h-4 w-4 accent-[#2E5A88]"
+            />
+            Skip and flag rows matching active or archived leads
+          </label>
 
-        {error && <div role="alert" className="rounded-lg border border-bad/30 bg-bad-soft px-3 py-3 text-[13px] text-bad">{error}</div>}
+          {error && (
+            <div className="rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 px-4 py-2.5 font-mono text-xs text-[#823628]">
+              {error}
+            </div>
+          )}
 
-        {result && (
-          <div role="status" className="rounded-lg border border-line bg-paper px-4 py-3 text-[13px]">
-            <p className="font-medium">
-              {result.summary.createdCount} imported · {result.summary.skippedDuplicatesCount} skipped as duplicates · {result.summary.errorCount} with errors
-            </p>
-            {result.duplicates.length > 0 && (
-              <ul className="mt-2 space-y-1 text-fg-muted">
-                {result.duplicates.map((d) => (
-                  <li key={d.rowNumber}>
-                    Row {d.rowNumber}, {d.businessName}: matches {d.matches.map((m) => `${m.businessName}${m.isArchived ? ' (archived)' : ''}`).join(', ')}
-                  </li>
-                ))}
-              </ul>
-            )}
-            {result.errors.length > 0 && (
-              <ul className="mt-2 space-y-1 text-bad">
-                {result.errors.map((err) => (
-                  <li key={err.rowNumber}>Row {err.rowNumber}: {err.message}</li>
-                ))}
-              </ul>
-            )}
+          {result && (
+            <div className="bureau-panel-steel space-y-3 p-4 text-xs">
+              <div className="flex items-center gap-2 font-mono font-semibold text-[#35564A]">
+                <CheckCircle2 className="h-4 w-4" />
+                IMPORT SUMMARY: {result.summary.createdCount} CREATED /{' '}
+                {result.summary.skippedDuplicatesCount} DUPLICATES /{' '}
+                {result.summary.errorCount} ERRORS
+              </div>
+
+              {result.duplicates.length > 0 && (
+                <div>
+                  <p className="font-mono font-semibold text-[#8C541A]">FLAGGED DUPLICATES:</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-[#4A4338]">
+                    {result.duplicates.map((d) => (
+                      <li key={d.rowNumber}>
+                        Row {d.rowNumber} ({d.businessName}): matched{' '}
+                        {d.matches.map((m) => `${m.businessName}${m.isArchived ? ' [Archived]' : ''}`).join(', ')}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {result.errors.length > 0 && (
+                <div>
+                  <p className="font-mono font-semibold text-[#823628]">VALIDATION ERRORS:</p>
+                  <ul className="mt-1 list-disc space-y-1 pl-4 text-[#823628]">
+                    {result.errors.map((err) => (
+                      <li key={err.rowNumber}>
+                        Row {err.rowNumber}: {err.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
+
+          {guard.confirming && (
+            <DiscardBar label="DISCARD THESE ROWS?" onKeep={guard.keepEditing} onDiscard={guard.discard} />
+          )}
+
+          <div className="flex justify-end gap-3 border-t border-[#D7CFC0] pt-4">
+            <button
+              type="button"
+              onClick={guard.requestClose}
+              className="bureau-btn-secondary px-4 py-2 font-mono text-xs font-semibold uppercase"
+            >
+              Close
+            </button>
+            <button
+              type="submit"
+              disabled={submitting}
+              className="bureau-btn-primary px-5 py-2 font-mono text-xs font-semibold uppercase disabled:opacity-50"
+            >
+              {submitting ? 'Importing...' : 'Execute Import'}
+            </button>
           </div>
-        )}
-      </form>
-    </Dialog>
+        </form>
+      </div>
+    </div>
   );
 }

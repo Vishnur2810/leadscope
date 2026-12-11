@@ -22,9 +22,9 @@ export const LEAD_STATUS_OPTIONS: Array<{ value: LeadStatus; label: string }> = 
   { value: 'RESEARCHING', label: 'Researching' },
   { value: 'REVIEWED', label: 'Reviewed' },
   { value: 'CONTACTED', label: 'Contacted' },
-  { value: 'FOLLOW_UP_REQUIRED', label: 'Follow-up required' },
+  { value: 'FOLLOW_UP_REQUIRED', label: 'Follow-up Required' },
   { value: 'CONVERTED', label: 'Converted' },
-  { value: 'NOT_RELEVANT', label: 'Not relevant' },
+  { value: 'NOT_RELEVANT', label: 'Not Relevant' },
 ];
 
 export const VERIFICATION_STATUS_OPTIONS: Array<{
@@ -32,16 +32,16 @@ export const VERIFICATION_STATUS_OPTIONS: Array<{
   label: string;
 }> = [
   { value: 'UNVERIFIED', label: 'Unverified' },
-  { value: 'PENDING_REVIEW', label: 'Pending review' },
+  { value: 'PENDING_REVIEW', label: 'Pending Review' },
   { value: 'VERIFIED', label: 'Verified' },
-  { value: 'NEEDS_CORRECTION', label: 'Needs correction' },
+  { value: 'NEEDS_CORRECTION', label: 'Needs Correction' },
 ];
 
 export const SOURCE_TYPE_OPTIONS: Array<{ value: SourceType; label: string }> = [
-  { value: 'MANUAL_RESEARCH', label: 'Manual research' },
-  { value: 'DIRECTORY', label: 'Public directory' },
+  { value: 'MANUAL_RESEARCH', label: 'Manual Research' },
+  { value: 'DIRECTORY', label: 'Public Directory' },
   { value: 'REFERRAL', label: 'Referral' },
-  { value: 'CSV_IMPORT', label: 'CSV import' },
+  { value: 'CSV_IMPORT', label: 'CSV Import' },
 ];
 
 export interface User {

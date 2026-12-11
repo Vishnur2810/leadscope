@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { PageHeader } from '../components/Layout';
+import { Plus, Shield, Trash2 } from 'lucide-react';
+import { RoleBadge } from '../components/Badges';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
 import { Role, ServiceCategory, User } from '../types';
@@ -19,7 +19,7 @@ export function AdminPage() {
       setUsers(uRes.users);
       setCategories(cRes.categories);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load settings. Reload the page to try again.');
+      setError(err instanceof Error ? err.message : 'Failed to load admin data.');
     }
   };
 
@@ -33,7 +33,7 @@ export function AdminPage() {
       await api.updateUser(userId, { role });
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not change the role. Check your connection and try again.');
+      setError(err instanceof Error ? err.message : 'Failed to update user role.');
     }
   };
 
@@ -43,7 +43,7 @@ export function AdminPage() {
       await api.updateUser(u.id, { isActive: !u.isActive });
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not change the account. Try again.');
+      setError(err instanceof Error ? err.message : 'Failed to update user status.');
     }
   };
 
@@ -57,107 +57,142 @@ export function AdminPage() {
       setCatDesc('');
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not add the category. Try again.');
+      setError(err instanceof Error ? err.message : 'Failed to create category.');
     }
   };
 
-  const handleDeleteCategory = async (cat: ServiceCategory) => {
-    const n = cat.leadCount ?? 0;
-    const msg =
-      n > 0
-        ? `Delete "${cat.name}"? It is tagged on ${n} lead${n === 1 ? '' : 's'}; those tags will be removed. This can't be undone.`
-        : `Delete "${cat.name}"? This can't be undone.`;
-    if (!window.confirm(msg)) return;
+  const handleDeleteCategory = async (id: string) => {
+    const cat = categories.find((c) => c.id === id);
+    const n = cat?.leadCount ?? 0;
+    if (
+      !window.confirm(
+        n > 0
+          ? `Delete "${cat?.name}"? It is tagged on ${n} lead${n === 1 ? '' : 's'}; those tags will be removed. This cannot be undone.`
+          : `Delete "${cat?.name}"? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
     setError(null);
     try {
-      await api.deleteCategory(cat.id);
+      await api.deleteCategory(id);
       await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not delete the category. Try again.');
+      setError(err instanceof Error ? err.message : 'Failed to delete category.');
     }
   };
 
   return (
-    <div>
-      <PageHeader title="Settings" description="Manage who can use LeadScope and the service categories leads are tagged with" />
+    <div className="space-y-6">
+      <div className="border-b border-[#C9BFA8] pb-4">
+        <p className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#8C541A]">
+          <Shield className="h-3.5 w-3.5" />
+          04 // BUREAU CLEARANCE
+        </p>
+        <h1 className="mt-1 font-display text-3xl font-bold text-[#1B1714]">
+          RBAC &amp; Service Taxonomy
+        </h1>
+      </div>
 
-      {error && <div role="alert" className="mb-4 rounded-lg border border-bad/30 bg-bad-soft px-4 py-3 text-[13px] text-bad">{error}</div>}
+      {error && (
+        <div className="rounded-lg border border-[#A64B3A] bg-[#A64B3A]/12 px-4 py-3 font-mono text-xs text-[#823628]">
+          {error}
+        </div>
+      )}
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Team members</h2>
-              <p className="panel-sub">Researchers add leads, reviewers verify them, admins manage settings</p>
-            </div>
-          </div>
-          <ul className="divide-y divide-line">
-            {users.map((u) => {
-              const isMe = me?.id === u.id;
-              return (
-                <li key={u.id} className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 ${u.isActive ? '' : 'opacity-60'}`}>
-                  <div className="min-w-0">
-                    <p className="font-medium">
-                      {u.name}
-                      {isMe && <span className="ml-2 text-[12px] font-normal text-fg-muted">(you)</span>}
-                      {!u.isActive && <span className="ml-2 text-[12px] font-normal text-bad">Deactivated</span>}
-                    </p>
-                    <p className="truncate text-[13px] text-fg-muted">{u.email}</p>
-                  </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <section className="bureau-panel border-t-4 border-t-[#2E5A88] p-6">
+          <h2 className="border-b border-[#D7CFC0] pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#2E5A88]">
+            Operator Accounts &amp; Roles
+          </h2>
+          <div className="mt-2 divide-y divide-[#E2DBD0] text-xs">
+            {users.map((u) => (
+              <div key={u.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div>
                   <div className="flex items-center gap-2">
-                    <select
-                      value={u.role}
-                      disabled={isMe}
-                      title={isMe ? "You can't change your own role" : undefined}
-                      onChange={(e) => handleRoleChange(u.id, e.target.value as Role)}
-                      className="input w-auto py-2"
-                      aria-label={`Role for ${u.name}`}
-                    >
-                      <option value="RESEARCHER">Researcher</option>
-                      <option value="REVIEWER">Reviewer</option>
-                      <option value="ADMIN">Admin</option>
-                    </select>
-                    <button
-                      type="button"
-                      disabled={isMe}
-                      title={isMe ? "You can't deactivate your own account" : undefined}
-                      onClick={() => handleToggleActive(u)}
-                      className={u.isActive ? 'btn-ghost py-2' : 'btn-secondary py-2'}
-                    >
-                      {u.isActive ? 'Deactivate' : 'Reactivate'}
-                    </button>
+                    <span className="font-display font-bold text-[#1B1714]">{u.name}</span>
+                    <span className="rounded-full bg-[#1B1714] px-1 py-0.5">
+                      <RoleBadge role={u.role} />
+                    </span>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
+                  <p className="font-mono text-[11px] text-[#6B6254]">{u.email}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <select
+                    value={u.role}
+                    disabled={me?.id === u.id}
+                    title={me?.id === u.id ? 'You cannot change your own role' : undefined}
+                    onChange={(e) => handleRoleChange(u.id, e.target.value as Role)}
+                    className="bureau-input px-2.5 py-1.5 font-mono text-xs disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <option value="RESEARCHER">RESEARCHER</option>
+                    <option value="REVIEWER">REVIEWER</option>
+                    <option value="ADMIN">ADMIN</option>
+                  </select>
+                  <button
+                    type="button"
+                    disabled={me?.id === u.id}
+                    title={me?.id === u.id ? 'You cannot deactivate your own account' : undefined}
+                    onClick={() => handleToggleActive(u)}
+                    className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-semibold uppercase transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                      u.isActive
+                        ? 'border-[#A64B3A]/50 bg-[#A64B3A]/10 text-[#823628] hover:bg-[#A64B3A]/20'
+                        : 'border-[#4B7465]/50 bg-[#4B7465]/12 text-[#35564A] hover:bg-[#4B7465]/20'
+                    }`}
+                  >
+                    {u.isActive ? 'Deactivate' : 'Activate'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
         </section>
 
-        <section className="panel">
-          <div className="panel-header">
-            <div>
-              <h2 className="panel-title">Service categories</h2>
-              <p className="panel-sub">The services a lead might need from BASIXERA TECH</p>
-            </div>
-          </div>
-          <form onSubmit={handleCreateCategory} className="grid grid-cols-1 gap-2 border-b border-line px-5 py-4 sm:grid-cols-[1fr_1.4fr_auto]">
-            <input required value={catName} onChange={(e) => setCatName(e.target.value)} placeholder="Category name" aria-label="Category name" className="input" />
-            <input value={catDesc} onChange={(e) => setCatDesc(e.target.value)} placeholder="Short description (optional)" aria-label="Description" className="input" />
-            <button type="submit" className="btn-primary">
-              <Plus className="h-4 w-4" />
-              Add category
+        <section className="bureau-panel border-t-4 border-t-[#4B7465] p-6">
+          <h2 className="border-b border-[#D7CFC0] pb-2 font-mono text-[11px] font-semibold uppercase tracking-[0.16em] text-[#35564A]">
+            Service Categories
+          </h2>
+          <form onSubmit={handleCreateCategory} className="mt-4 flex flex-col gap-2 sm:flex-row">
+            <input
+              required
+              value={catName}
+              onChange={(e) => setCatName(e.target.value)}
+              placeholder="New service category..."
+              className="bureau-input flex-1 px-3 py-2 text-xs"
+            />
+            <input
+              value={catDesc}
+              onChange={(e) => setCatDesc(e.target.value)}
+              placeholder="Short description..."
+              className="bureau-input flex-1 px-3 py-2 text-xs"
+            />
+            <button
+              type="submit"
+              className="bureau-btn-primary inline-flex items-center justify-center gap-1 px-3.5 py-2 font-mono text-xs font-bold uppercase"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add
             </button>
           </form>
-          <ul className="divide-y divide-line">
+
+          <ul className="mt-4 divide-y divide-[#E2DBD0] text-xs">
             {categories.map((cat) => (
-              <li key={cat.id} className="flex items-start justify-between gap-3 px-5 py-3">
-                <div className="min-w-0">
-                  <p className="font-medium">
-                    {cat.name} <span className="text-[13px] font-normal text-fg-muted">· {cat.leadCount ?? 0} leads</span>
+              <li key={cat.id} className="flex items-center justify-between gap-2 py-2.5">
+                <div>
+                  <p className="font-display font-bold text-[#1B1714]">
+                    {cat.name}{' '}
+                    <span className="font-mono text-[11px] font-normal text-[#2E5A88]">
+                      ({cat.leadCount ?? 0} leads)
+                    </span>
                   </p>
-                  {cat.description && <p className="text-[13px] text-fg-muted">{cat.description}</p>}
+                  {cat.description && <p className="text-[#6B6254]">{cat.description}</p>}
                 </div>
-                <button type="button" onClick={() => handleDeleteCategory(cat)} className="rounded-lg p-2 text-fg-faint hover:bg-bad-soft hover:text-bad" aria-label={`Delete ${cat.name}`}>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteCategory(cat.id)}
+                  className="rounded p-1.5 text-[#7A7162] transition hover:bg-[#A64B3A]/12 hover:text-[#823628]"
+                  title="Delete category"
+                >
                   <Trash2 className="h-4 w-4" />
                 </button>
               </li>
