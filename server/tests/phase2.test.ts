@@ -189,4 +189,19 @@ describe('Phase 2: Auth, RBAC, Duplicate Detection, CSV Import & Lead CRUD', () 
     expect(filterRes.body.total).toBeGreaterThanOrEqual(1);
     expect(filterRes.body.items[0].id).toBe(createdLeadId);
   });
+
+  it('lets a reviewer archive and restore a lead without losing its source', async () => {
+    const original = await prisma.lead.findUniqueOrThrow({ where: { id: createdLeadId } });
+    for (const isArchived of [true, false]) {
+      await request(app)
+        .patch(`/api/leads/${createdLeadId}/archive`)
+        .set('Authorization', `Bearer ${reviewerToken}`)
+        .send({ isArchived })
+        .expect(200);
+      const saved = await prisma.lead.findUniqueOrThrow({ where: { id: createdLeadId } });
+      expect(saved.isArchived).toBe(isArchived);
+      expect(Boolean(saved.archivedAt)).toBe(isArchived);
+      expect(saved.sourceUrl).toBe(original.sourceUrl);
+    }
+  });
 });

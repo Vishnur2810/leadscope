@@ -124,3 +124,15 @@ Password for all seeded demo accounts: `LeadScope2026!`
    - Root Directory: `client`
    - Framework Preset: `Vite`
    - Environment Variable: `VITE_API_BASE_URL=https://<your-render-service>.onrender.com`
+
+## Online assignment 04 walkthrough
+
+Use a disposable demo database for seeding and tests. Reseeding replaces sample leads. Keep the published demo credentials away from real business data.
+
+1. Sign in as a researcher. Create a fictional business with a public source URL, research date and two service needs.
+2. Try the same domain again. Show the duplicate warning and cancel the second entry.
+3. Add suitability notes and a question for verification. Move the lead to Researching.
+4. Sign in as a reviewer, verify the source and change the stage to Reviewed. Archive and restore the lead, then check the source and activity history.
+5. Filter by industry and status, select records and export CSV. Compare the selected rows with the file and explain the dashboard totals.
+
+Verification and outreach stage are separate so a reviewer can confirm a source without implying contact. Archiving preserves history and supports duplicate checks.
