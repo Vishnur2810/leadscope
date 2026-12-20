@@ -136,3 +136,7 @@ Use a disposable demo database for seeding and tests. Reseeding replaces sample 
 5. Filter by industry and status, select records and export CSV. Compare the selected rows with the file and explain the dashboard totals.
 
 Verification and outreach stage are separate so a reviewer can confirm a source without implying contact. Archiving preserves history and supports duplicate checks.
+
+### Single-service Render demo
+
+Create a Blueprint from this repository with the path `render-demo.yaml`. This option needs an available free PostgreSQL instance. It serves the compiled client and API together, and seeds demo accounts only when the user table is empty. The demo credentials are public. Use fictional records only. For separate frontend and API hosting use the original render.yaml instructions above.

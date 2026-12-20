@@ -13,6 +13,7 @@ import { normalizeBusinessName, normalizeDomain } from '../src/utils/normalize';
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.argv.includes('--if-empty') && await prisma.user.count() > 0) return;
   console.log('Seeding LeadScope database with demo users, service categories, and labeled sample leads...');
 
   const passwordHash = await bcrypt.hash('LeadScope2026!', 10);

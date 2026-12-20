@@ -1,3 +1,4 @@
+import path from 'node:path';
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
@@ -22,7 +23,7 @@ app.use(helmet());
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin || allowedOrigins.includes(origin) || origin === process.env.RENDER_EXTERNAL_URL) {
         callback(null, true);
       } else {
         callback(new Error(`Origin ${origin} not allowed by CORS`));
@@ -61,6 +62,12 @@ app.use('/api', reportsRouter);
 app.use('/api/*', (_req, res) => {
   res.status(404).json({ error: 'API endpoint not found', code: 'NOT_FOUND' });
 });
+
+if (process.env.SERVE_CLIENT === 'true') {
+  const root = path.resolve(__dirname, '../../client/dist');
+  app.use(express.static(root));
+  app.get('*', (_req, res) => res.sendFile(path.join(root, 'index.html')));
+}
 
 app.use(errorHandler);
 
